@@ -44,6 +44,7 @@
 #include "vfs_smb.h"
 #include "dlmgr.h"
 #include "updates.h"
+#include "rpreg.h"
 #define SMB_FILE APP_DIR "/smb_shares.txt"
 #define SUBKEY_FILE APP_DIR "/subdl_key.txt"
 #define SYS_WEBMAN 100
@@ -546,7 +547,7 @@ static char pending_self[1400], pending_arg[1400];
 #define JQ_MAX 8
 typedef struct { int op, n; char (*src)[1024]; char dst[1024]; } qjob_t;
 static qjob_t jq[JQ_MAX];
-static int jq_n, ops_bg, shutdown_after, shut_countdown, power_off;
+static int jq_n, ops_bg, shutdown_after, shut_countdown, power_off, reboot_req;
 
 static int jq_push(int op, char srcs[][1024], int n, const char *dst)
 {
@@ -2970,6 +2971,11 @@ static void handle_osk(void)
         if (r == OSK_RESULT_OK) nt_next_step(out);
         return;
     }
+    if (osk_purpose == 17) {
+        ui = UI_TOOLS;
+        if (r == OSK_RESULT_OK && out[0]) rp_do_register(out);
+        return;
+    }
     if (osk_purpose == 8) {
         ui = UI_VIDEO;
         if (r == OSK_RESULT_OK) subdl_save_key(SUBKEY_FILE, out);
@@ -3240,7 +3246,7 @@ int main(void)
             gfx_end_frame();
             continue;
         }
-        if (ui == UI_TOOLS || (ui == UI_OSK && (osk_purpose == 5 || (osk_purpose >= 14 && osk_purpose <= 16))) || (ops_ret_tools && (ui == UI_PROGRESS_OPS || ui == UI_RESULT_OPS))) {
+        if (ui == UI_TOOLS || (ui == UI_OSK && (osk_purpose == 5 || (osk_purpose >= 14 && osk_purpose <= 17))) || (ops_ret_tools && (ui == UI_PROGRESS_OPS || ui == UI_RESULT_OPS))) {
             draw_background(t);
             /* don't read USB save icons while a background restore is using the same FAT/exFAT drive */
             if (ui == UI_TOOLS || ui == UI_OSK) draw_tools();
@@ -3357,6 +3363,7 @@ int main(void)
     vfs_shutdown();
     gfx_shutdown();
     if (power_off) { lv2syscall4(379, 0x1100, 0, 0, 0); }
+    if (reboot_req) { lv2syscall4(379, 0x1200, 0, 0, 0); }
     if (pending_self[0]) launch_exec(pending_self, pending_arg[0] ? pending_arg : NULL);
     sysProcessExit(0);
     return 0;

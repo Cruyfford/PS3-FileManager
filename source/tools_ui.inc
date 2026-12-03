@@ -1,8 +1,8 @@
 /* =========================================================== Tools: disc copy, saves, space, search
  * (included by main.c — uses its drawing helpers and state) */
 
-enum { TS_HUB, TS_DISC, TS_SAVES, TS_SPACE, TS_SEARCH, TS_DL, TS_UPD, TS_NET };
-#define TL_N 7
+enum { TS_HUB, TS_DISC, TS_SAVES, TS_SPACE, TS_SEARCH, TS_DL, TS_UPD, TS_NET, TS_RP };
+#define TL_N 8
 static int tl_scr, tl_sel, ops_ret_tools;
 static float tl_anim;
 
@@ -43,12 +43,12 @@ static void tl_spinner(float cx, float cy)
 
 /* ---------------------------------------------------------------- hub (4 x 2 tiles) */
 static const int tl_items[TL_N][2] = { { S_T_DISC, S_T_DISC_D }, { S_T_SAVES, S_T_SAVES_D }, { S_T_SPACE, S_T_SPACE_D }, { S_T_SEARCH, S_T_SEARCH_D },
-                                       { S_T_DL, S_T_DL_D }, { S_T_UPD, S_T_UPD_D }, { S_T_NET, S_T_NET_D } };
+                                       { S_T_DL, S_T_DL_D }, { S_T_UPD, S_T_UPD_D }, { S_T_NET, S_T_NET_D }, { S_T_RP, S_T_RP_D } };
 static const uint32_t tl_cols[TL_N][2] = {
     { RGBA8(64, 120, 255, 255), RGBA8(150, 70, 255, 255) }, { RGBA8(40, 200, 150, 255), RGBA8(40, 120, 200, 255) },
     { RGBA8(255, 160, 60, 255), RGBA8(224, 70, 110, 255) }, { RGBA8(180, 90, 255, 255), RGBA8(70, 120, 255, 255) },
     { RGBA8(30, 190, 220, 255), RGBA8(60, 100, 230, 255) }, { RGBA8(240, 90, 160, 255), RGBA8(130, 60, 230, 255) },
-    { RGBA8(90, 200, 90, 255), RGBA8(30, 140, 160, 255) } };
+    { RGBA8(90, 200, 90, 255), RGBA8(30, 140, 160, 255) }, { RGBA8(70, 90, 240, 255), RGBA8(30, 200, 255, 255) } };
 
 static void draw_tools_hub(void)
 {
@@ -717,6 +717,95 @@ static void handle_tools_net(void)
     }
 }
 
+
+/* ---------------------------------------------------------------- Remote Play registration */
+#define RP_JSON APP_DIR "/ps3rp.json"
+#define RP_BACKUP "/dev_hdd0/CRUYFFORD_BACKUPS"
+static rp_entry_t rp_regs[8], rp_saved;
+static int rp_nreg, rp_have, rp_inreg, rp_pending, rp_confirm;
+static char rp_err[200];
+
+static void rp_refresh(void)
+{
+    rp_confirm = 0; rp_err[0] = 0;
+    rp_nreg = rp_list(rp_regs, 8, rp_err, sizeof(rp_err));
+    rp_have = rp_load_saved(RP_JSON, &rp_saved) == 0;
+    rp_inreg = 0;
+    if (rp_have) for (int i = 0; i < rp_nreg; i++) if (!strcasecmp(rp_regs[i].id, rp_saved.id) && !strcasecmp(rp_regs[i].key, rp_saved.key)) rp_inreg = 1;
+    if (!hub_running()) hub_start();      /* the phone fetches the keys over the phone link */
+}
+
+static void rp_do_register(const char *nick)
+{
+    rp_entry_t e; char err[200];
+    if (rp_register(nick, RP_BACKUP, &e, err, sizeof(err))) { snprintf(rp_err, sizeof(rp_err), "%s", err); show_toast(T(S_RP_FAIL)); return; }
+    char j[400]; int n = rp_json(&e, j, sizeof(j));
+    vfs_file_t *f = vfs_open_write(RP_JSON);
+    if (f) { vfs_write(f, j, n); vfs_close(f); }
+    rp_pending = 1;
+    rp_refresh();
+    show_toast(T(S_RP_DONE));
+}
+
+static void draw_tools_rp(void)
+{
+    tl_title(T(S_T_RP), T(S_RP_HINT));
+    float y = 76;
+    if (rp_nreg < 0) {
+        L_text_fit(SCR_W / 2, y + 60, SCR_W - 80, T(S_RP_NOREG), 14, 1, RGBA8(255, 120, 120, 255), ALIGN_CENTER);
+        L_text_fit(SCR_W / 2, y + 90, SCR_W - 80, rp_err, 11, 0, C_DIM, ALIGN_CENTER);
+        return;
+    }
+    /* status */
+    const char *st; uint32_t sc;
+    if (rp_have && rp_inreg && rp_pending) { st = T(S_RP_ST_RESTART); sc = RGBA8(255, 200, 90, 255); }
+    else if (rp_have && rp_inreg) { st = T(S_RP_ST_READY); sc = RGBA8(110, 230, 140, 255); }
+    else if (rp_have) { st = T(S_RP_ST_GONE); sc = RGBA8(255, 120, 120, 255); }
+    else { st = T(S_RP_ST_NONE); sc = C_DIM; }
+    L_rrect(28, y, SCR_W - 56, 40, 12, RGBA8(255, 255, 255, 12));
+    L_text_fit(44, y + 10, SCR_W - 90, st, 14, 1, sc, ALIGN_LEFT);
+    y += 52;
+    if (rp_confirm) {
+        L_grad_pill(28, y, SCR_W - 56, 70, 14, WITH_ALPHA(C_ACC1, 200), WITH_ALPHA(C_ACC2, 200));
+        L_text_fit(SCR_W / 2, y + 12, SCR_W - 90, T(S_RP_WARN1), 13, 1, C_TEXT, ALIGN_CENTER);
+        L_text_fit(SCR_W / 2, y + 38, SCR_W - 90, T(S_RP_WARN2), 11, 0, C_TEXT, ALIGN_CENTER);
+        y += 82;
+    }
+    if (rp_have) {
+        static const int lab[4] = { S_RP_NAME, S_RP_ID, S_RP_KEY, S_RP_MAC };
+        const char *val[4] = { rp_saved.nick, rp_saved.id, rp_saved.key, rp_saved.mac };
+        for (int i = 0; i < 4; i++) {
+            L_text_fit(44, y, 150, T(lab[i]), 12, 0, C_DIM, ALIGN_LEFT);
+            L_text_fit(200, y - 2, SCR_W - 240, val[i], 15, 1, C_TEXT, ALIGN_LEFT);
+            y += 26;
+        }
+        y += 8;
+        char m[200];
+        if (hub_running()) snprintf(m, sizeof(m), "%s", T(S_RP_PHONE)); else snprintf(m, sizeof(m), "%s", T(S_RP_PHONE_OFF));
+        L_text_fit(44, y, SCR_W - 88, m, 12, 0, RGBA8(120, 220, 255, 255), ALIGN_LEFT);
+        y += 24;
+    } else if (!rp_confirm) {
+        L_text_fit(44, y, SCR_W - 88, T(S_RP_INTRO), 12, 0, C_DIM, ALIGN_LEFT);
+        y += 26;
+    }
+    char sl[160]; snprintf(sl, sizeof(sl), T(S_RP_SLOTS), rp_nreg);
+    L_text_fit(44, y, SCR_W - 88, sl, 11, 0, C_DIM, ALIGN_LEFT);
+    if (rp_err[0]) L_text_fit(44, y + 20, SCR_W - 88, rp_err, 11, 0, RGBA8(255, 120, 120, 255), ALIGN_LEFT);
+}
+
+static void handle_tools_rp(void)
+{
+    if (in_pressed & B_CANCEL) { if (rp_confirm) rp_confirm = 0; else tl_scr = TS_HUB; return; }
+    if (rp_nreg < 0) return;
+    if ((in_pressed & B_TRI) && rp_pending) { reboot_req = 1; quit_req = 1; return; }
+    int want = (in_pressed & B_OK) ? (!rp_have || rp_confirm) : (in_pressed & B_SQU) && rp_have && !rp_confirm;
+    if (!want) return;
+    if (!rp_confirm) { rp_confirm = 1; return; }
+    rp_confirm = 0;
+    osk_purpose = 17;
+    if (osk_open(T(S_RP_NICK), "iPhone")) ui = UI_OSK;
+}
+
 /* ---------------------------------------------------------------- dispatch */
 static void tools_open(void) { tl_scr = TS_HUB; tl_anim = 0; tl_scan_dests(); ui = UI_TOOLS; }
 
@@ -732,6 +821,7 @@ static void draw_tools(void)
         case TS_DL: draw_tools_dl(); break;
         case TS_UPD: draw_tools_upd(); break;
         case TS_NET: draw_tools_net(); break;
+        case TS_RP: draw_tools_rp(); break;
     }
 }
 
@@ -747,6 +837,7 @@ static void draw_tools_hints(void)
         case TS_DL: h[n++] = (hint_t){ ok_icon, S_DL_ACT }; h[n++] = (hint_t){ BTN_SQUARE, S_DL_ADD }; h[n++] = (hint_t){ BTN_TRIANGLE, S_DL_REMOVE }; break;
         case TS_UPD: if (up_view) { h[n++] = (hint_t){ ok_icon, S_DOWNLOAD }; } else { h[n++] = (hint_t){ ok_icon, S_UPD_CHECK }; h[n++] = (hint_t){ BTN_SQUARE, S_UPD_BYID }; } break;
         case TS_NET: h[n++] = (hint_t){ ok_icon, S_OPEN }; h[n++] = (hint_t){ BTN_SQUARE, S_NET_ADD }; h[n++] = (hint_t){ BTN_TRIANGLE, S_DELETE_ACT }; break;
+        case TS_RP: if (rp_confirm) h[n++] = (hint_t){ ok_icon, S_RP_CONFIRM }; else if (!rp_have) h[n++] = (hint_t){ ok_icon, S_RP_REGISTER }; else h[n++] = (hint_t){ BTN_SQUARE, S_RP_NEW }; if (rp_pending) h[n++] = (hint_t){ BTN_TRIANGLE, S_RP_RESTART }; break;
     }
     h[n++] = (hint_t){ cancel_icon, S_BACK };
     draw_hints(h, n);
@@ -770,7 +861,8 @@ static void handle_tools(void)
             else if (tl_sel == 3) { tl_scr = TS_SEARCH; search_cancel(); sr_begin(); }
             else if (tl_sel == 4) { tl_scr = TS_DL; dl_sel = 0; }
             else if (tl_sel == 5) { tl_scr = TS_UPD; up_scan(); }
-            else { tl_scr = TS_NET; nt_sel = 0; }
+            else if (tl_sel == 6) { tl_scr = TS_NET; nt_sel = 0; }
+            else { tl_scr = TS_RP; rp_refresh(); }
         }
         break;
     }
@@ -781,6 +873,7 @@ static void handle_tools(void)
     case TS_DL: handle_tools_dl(); break;
     case TS_UPD: handle_tools_upd(); break;
     case TS_NET: handle_tools_net(); break;
+    case TS_RP: handle_tools_rp(); break;
     }
 }
 

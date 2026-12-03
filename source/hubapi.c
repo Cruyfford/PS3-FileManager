@@ -252,6 +252,13 @@ static void session(int s, uint8_t *buf)
         json(s, 200, b); return;
     }
     if (!strcmp(target, "/api/volumes")) { h_volumes(s); return; }
+    if (!strcmp(target, "/api/rpkeys")) {          /* Remote Play keys made by Tools > Remote Play */
+        vfs_file_t *f = vfs_open_read("/dev_hdd0/game/CRPK00001/USRDIR/ps3rp.json");
+        if (!f) { fail(s, 404, "no Remote Play keys yet: open Tools > Remote Play on the PS3"); return; }
+        char j[1024]; int64_t r = vfs_read(f, j, sizeof(j) - 1); vfs_close(f);
+        if (r <= 0) { fail(s, 404, "empty"); return; }
+        j[r] = 0; json(s, 200, j); return;
+    }
     if (!strcmp(target, "/api/status")) {
         char b[1100];
         if (mtx_ok) sysMutexLock(mtx, 0);
