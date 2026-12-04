@@ -168,7 +168,9 @@ int rp_register_buf(const uint8_t *buf, size_t len, const char *nick, const uint
     for (int i = 1; i <= 8 && !n; i++) if (get_slot(x, i, &s) && !slot_used(&s)) n = i;
     if (!n) FAIL("all 8 Remote Play slots are in use");
     get_slot(x, n, &s);
-    if (s.mac->len != 6 || s.id->len != 16 || s.key->len != 16) FAIL("psp%02d has unexpected field sizes; nothing changed", n);
+    if (s.mac->len != 6 || s.id->len != 16 || s.key->len != 16)
+        FAIL("psp%02d sizes: nick %u/t%u  mac %u/t%u  id %u/t%u  keyType %u/t%u  key %u/t%u - nothing changed", n,
+             s.nick->len, s.nick->typ, s.mac->len, s.mac->typ, s.id->len, s.id->typ, s.ktype->len, s.ktype->typ, s.key->len, s.key->typ);
 
     uint8_t mac[6], id[16], key[16];
     memcpy(mac, rnd, 6); memcpy(id, rnd + 6, 16); memcpy(key, rnd + 22, 16);
