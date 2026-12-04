@@ -57,11 +57,8 @@ static int xr_parse(xreg_t *x, const uint8_t *b, size_t n, char *err, int errn)
         if (p + 10 > n) FAIL("value table: no terminator");
         rval_t v = { be16(b + p), be16(b + p + 2), be16(b + p + 4), b[p + 8], be16(b + p + 6), b + p + 9 };
         if (p + 10 + v.len > n || b[p + 9 + v.len] != 0) FAIL("value table: bad entry at 0x%X", (unsigned)p);
-        if (v.flags == 0x7A) {
-            int ok = 0;
-            for (int k = 0; k < x->nk; k++) if (x->keys[k].off == v.koff) { ok = 1; break; }
-            if (!ok) FAIL("value table: entry at 0x%X has no key", (unsigned)p);
-        }
+        /* flags 0x7A marks a deleted/free entry; live entries (usually 0x0000) point at a key.
+           Entries whose key can't be found are kept as they are and never touched. */
         if (x->nv == cap) { cap *= 2; x->vals = realloc(x->vals, cap * sizeof(rval_t)); }
         x->vals[x->nv++] = v;
         p += 10 + v.len;
@@ -80,7 +77,7 @@ static rval_t *xr_find(xreg_t *x, const char *name)
 {
     size_t nl = strlen(name);
     for (int i = 0; i < x->nv; i++) {
-        if (x->vals[i].flags != 0x7A) continue;
+        if (x->vals[i].flags == 0x7A) continue;   /* deleted entry */
         uint16_t l; const char *k = key_name(x, x->vals[i].koff, &l);
         if (k && l == nl && !memcmp(k, name, nl)) return &x->vals[i];
     }
