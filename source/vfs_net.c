@@ -11,10 +11,12 @@
 #include <net/net.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
-#include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <unistd.h>
+#ifndef TCP_NODELAY
+#define TCP_NODELAY 1
+#endif
 #else
 #include <sys/socket.h>
 #include <netinet/in.h>
