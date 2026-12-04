@@ -7,7 +7,7 @@
  *   exFAT   : 0:/ .. 7:/          (FatFs, also reads FAT32 on raw ports)
  *   SMB     : smb://server/share/  (libsmb2 network shares)  */
 
-enum { VFS_NATIVE = 0, VFS_NTFS = 1, VFS_FAT = 2, VFS_SMB = 3 };
+enum { VFS_NATIVE = 0, VFS_NTFS = 1, VFS_FAT = 2, VFS_SMB = 3, VFS_NET = 4 };
 
 typedef struct {
     char root[64];       /* path to open the volume */

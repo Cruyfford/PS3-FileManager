@@ -1,8 +1,9 @@
 /* =========================================================== Tools: disc copy, saves, space, search
  * (included by main.c — uses its drawing helpers and state) */
 
-enum { TS_HUB, TS_DISC, TS_SAVES, TS_SPACE, TS_SEARCH, TS_DL, TS_UPD, TS_NET, TS_RP };
-#define TL_N 8
+enum { TS_HUB, TS_DISC, TS_SAVES, TS_SPACE, TS_SEARCH, TS_DL, TS_UPD, TS_NET, TS_RP, TS_SYS };
+#define TL_N 9
+#define TL_COLS 5
 static int tl_scr, tl_sel, ops_ret_tools;
 static float tl_anim;
 
@@ -43,19 +44,19 @@ static void tl_spinner(float cx, float cy)
 
 /* ---------------------------------------------------------------- hub (4 x 2 tiles) */
 static const int tl_items[TL_N][2] = { { S_T_DISC, S_T_DISC_D }, { S_T_SAVES, S_T_SAVES_D }, { S_T_SPACE, S_T_SPACE_D }, { S_T_SEARCH, S_T_SEARCH_D },
-                                       { S_T_DL, S_T_DL_D }, { S_T_UPD, S_T_UPD_D }, { S_T_NET, S_T_NET_D }, { S_T_RP, S_T_RP_D } };
+                                       { S_T_DL, S_T_DL_D }, { S_T_UPD, S_T_UPD_D }, { S_T_NET, S_T_NET_D }, { S_T_RP, S_T_RP_D }, { S_T_SYS, S_T_SYS_D } };
 static const uint32_t tl_cols[TL_N][2] = {
     { RGBA8(64, 120, 255, 255), RGBA8(150, 70, 255, 255) }, { RGBA8(40, 200, 150, 255), RGBA8(40, 120, 200, 255) },
     { RGBA8(255, 160, 60, 255), RGBA8(224, 70, 110, 255) }, { RGBA8(180, 90, 255, 255), RGBA8(70, 120, 255, 255) },
     { RGBA8(30, 190, 220, 255), RGBA8(60, 100, 230, 255) }, { RGBA8(240, 90, 160, 255), RGBA8(130, 60, 230, 255) },
-    { RGBA8(90, 200, 90, 255), RGBA8(30, 140, 160, 255) }, { RGBA8(70, 90, 240, 255), RGBA8(30, 200, 255, 255) } };
+    { RGBA8(90, 200, 90, 255), RGBA8(30, 140, 160, 255) }, { RGBA8(70, 90, 240, 255), RGBA8(30, 200, 255, 255) }, { RGBA8(120, 130, 150, 255), RGBA8(60, 70, 90, 255) } };
 
 static void draw_tools_hub(void)
 {
     tl_title(T(S_TOOLS), NULL);
-    const float m = 26, gap = 14, cw = (SCR_W - 2 * m - 3 * gap) / 4, ch = 168, gy = 80;
+    const float m = 26, gap = 12, cw = (SCR_W - 2 * m - (TL_COLS - 1) * gap) / TL_COLS, ch = 168, gy = 80;
     for (int i = 0; i < TL_N; i++) {
-        float x = m + (i % 4) * (cw + gap), y = gy + (i / 4) * (ch + gap) + (1 - tl_anim) * 24;
+        float x = m + (i % TL_COLS) * (cw + gap), y = gy + (i / TL_COLS) * (ch + gap) + (1 - tl_anim) * 24;
         int on = i == tl_sel;
         uint32_t ca = tl_cols[i][0], cb = tl_cols[i][1];
         if (on) gfx_glow(MXP(x + cw / 2), y + ch / 2, cw * 0.7f, WITH_ALPHA(ca, 90));
@@ -664,7 +665,9 @@ static void draw_tools_net(void)
         if (on) L_grad_pill(28, y, SCR_W - 56, 44, 12, WITH_ALPHA(C_ACC1, 200), WITH_ALPHA(C_ACC2, 200));
         else L_rrect(28, y, SCR_W - 56, 44, 12, RGBA8(255, 255, 255, 10));
         L_text_fit(44, y + 6, SCR_W - 120, sh->label[0] ? sh->label : sh->share, 14, 1, C_TEXT, ALIGN_LEFT);
-        char p[200]; snprintf(p, sizeof(p), "smb://%s/%s   \xC2\xB7   %s", sh->server, sh->share, sh->user[0] ? sh->user : "guest");
+        char p[200];
+        if (!strcasecmp(sh->share, "ps3netsrv")) snprintf(p, sizeof(p), "ps3netsrv   \xC2\xB7   %s", sh->server);
+        else snprintf(p, sizeof(p), "smb://%s/%s   \xC2\xB7   %s", sh->server, sh->share, sh->user[0] ? sh->user : "guest");
         L_text_fit(44, y + 25, SCR_W - 120, p, 10, 0, on ? C_TEXT : C_DIM, ALIGN_LEFT);
     }
 }
@@ -674,7 +677,14 @@ static void nt_next_step(const char *val)
     /* add-share wizard: server -> share -> user -> password */
     switch (nt_step) {
     case 0: snprintf(nt_new.server, sizeof(nt_new.server), "%s", val); break;
-    case 1: snprintf(nt_new.share, sizeof(nt_new.share), "%s", val); snprintf(nt_new.label, sizeof(nt_new.label), "%s", val); break;
+    case 1:
+        if (!val[0]) {                 /* no share name: a PC running ps3netsrv (port 38008 unless given) */
+            snprintf(nt_new.share, sizeof(nt_new.share), "ps3netsrv");
+            snprintf(nt_new.label, sizeof(nt_new.label), "PC %s", nt_new.server);
+            nt_step = 3;               /* no user / password */
+            break;
+        }
+        snprintf(nt_new.share, sizeof(nt_new.share), "%s", val); snprintf(nt_new.label, sizeof(nt_new.label), "%s", val); break;
     case 2: snprintf(nt_new.user, sizeof(nt_new.user), "%s", val); break;
     case 3: snprintf(nt_new.pass, sizeof(nt_new.pass), "%s", val); break;
     }
@@ -696,7 +706,6 @@ static void handle_tools_net(void)
 {
     if (in_pressed & B_CANCEL) { tl_scr = TS_HUB; return; }
     if (in_pressed & B_SQU) {
-        if (!smb_available()) { show_toast(T(S_NET_UNAVAILABLE)); return; }
         memset(&nt_new, 0, sizeof(nt_new)); nt_step = 0;
         osk_purpose = 16;
         if (osk_open(T(S_NET_SERVER), "192.168.1.")) ui = UI_OSK;
@@ -709,9 +718,13 @@ static void handle_tools_net(void)
     if (in_pressed & B_TRI) { smb_share_remove(nt_sel); smb_shares_save(SMB_FILE); smb_disconnect_all(); ui = UI_SCANNING; return; }
     if (in_pressed & B_OK) {
         const smb_share_t *sh = smb_share(nt_sel);
-        char root[200]; snprintf(root, sizeof(root), "smb://%s/%s/", sh->server, sh->share);
+        int pn = !strcasecmp(sh->share, "ps3netsrv");
+        if (!pn && !smb_available()) { show_toast(T(S_NET_UNAVAILABLE)); return; }
+        char root[200];
+        if (pn) snprintf(root, sizeof(root), "ps3net://%s/", sh->server);
+        else snprintf(root, sizeof(root), "smb://%s/%s/", sh->server, sh->share);
         int d = 0; uint64_t sz;
-        if (vfs_stat(root, &d, &sz) != 0) { char m[220]; snprintf(m, sizeof(m), "%s: %s", T(S_NET_FAIL), smb_last_error()); show_toast(m); return; }
+        if (vfs_stat(root, &d, &sz) != 0) { char m[220]; snprintf(m, sizeof(m), "%s: %s", T(S_NET_FAIL), pn ? netfs_last_error() : smb_last_error()); show_toast(m); return; }
         ui = UI_BROWSE;
         open_path_anywhere(root, NULL);
     }
@@ -812,6 +825,183 @@ static void handle_tools_rp(void)
     if (osk_open(T(S_RP_NICK), "iPhone")) ui = UI_OSK;
 }
 
+
+/* ---------------------------------------------------------------- System */
+#define LOCK_FILE APP_DIR "/lock.txt"
+#define VMC_DIR "/dev_hdd0/savedata/vmc"
+enum { SY_BLIND, SY_PERMS, SY_CACHE, SY_LAST, SY_VMC, SY_THEMES, SY_MOVIAN, SY_LOCK, SY_RESTART, SY_N };
+static int sy_sel, sy_blind, sy_busy, sy_pin_mode;   /* pin mode: 1 set new, 2 unlock */
+static char sy_last[1400], sy_lock_pin[16], sy_msg[160];
+static sys_ppu_thread_t sy_thr;
+
+static int blind_mount(int on)
+{
+    if (!on) { lv2syscall3(838, (uint64_t)"/dev_blind", 0, 1); return_to_user_prog(int); }
+    lv2syscall8(837, (uint64_t)"CELL_FS_IOS:BUILTIN_FLSH1", (uint64_t)"CELL_FS_FAT", (uint64_t)"/dev_blind", 0, 0, 0, 0, 0);
+    return_to_user_prog(int);
+}
+
+static void sy_load_lock(void)
+{
+    sy_lock_pin[0] = 0; fm_locked = 0;
+    vfs_file_t *f = vfs_open_read(LOCK_FILE);
+    if (!f) return;
+    char b[32] = ""; int64_t r = vfs_read(f, b, sizeof(b) - 1); vfs_close(f);
+    if (r > 0) { b[r] = 0; b[strcspn(b, "\r\n")] = 0; snprintf(sy_lock_pin, sizeof(sy_lock_pin), "%s", b); fm_locked = sy_lock_pin[0] != 0; }
+}
+
+static void sy_refresh(void)
+{
+    sy_blind = vfs_exists("/dev_blind");
+    sy_last[0] = 0;
+    vfs_file_t *f = vfs_open_read(LAST_GAME_FILE);
+    if (f) {
+        char b[3000] = ""; int64_t r = vfs_read(f, b, sizeof(b) - 1); vfs_close(f);
+        if (r > 0) { b[r] = 0; char *l2 = strchr(b, '\n'); if (l2) { l2++; l2[strcspn(l2, "\n")] = 0; snprintf(sy_last, sizeof(sy_last), "%s", l2); } }
+    }
+    sy_load_lock();
+}
+
+/* chmod 0777 on folders, 0666 on files - fixes games that stop launching after a copy */
+static int sy_fixed;
+static void sy_chmod_tree(const char *p, int depth)
+{
+    if (depth > 12) return;
+    sysFsChmod(p, 0777); sy_fixed++;
+    vfs_entry_t *e = malloc(sizeof(vfs_entry_t) * 512);
+    if (!e) return;
+    int n = vfs_list(p, e, 512);
+    for (int i = 0; i < n; i++) {
+        if (!strcmp(e[i].name, ".") || !strcmp(e[i].name, "..")) continue;
+        char c[1024]; snprintf(c, sizeof(c), "%s/%s", p, e[i].name);
+        if (e[i].is_dir) sy_chmod_tree(c, depth + 1); else { sysFsChmod(c, 0666); sy_fixed++; }
+    }
+    free(e);
+}
+static void sy_rm_tree(const char *p, int keep_root)
+{
+    vfs_entry_t *e = malloc(sizeof(vfs_entry_t) * 512);
+    if (!e) return;
+    int n = vfs_list(p, e, 512);
+    for (int i = 0; i < n; i++) {
+        if (!strcmp(e[i].name, ".") || !strcmp(e[i].name, "..")) continue;
+        char c[1024]; snprintf(c, sizeof(c), "%s/%s", p, e[i].name);
+        if (e[i].is_dir) sy_rm_tree(c, 0); else { vfs_unlink(c); sy_fixed++; }
+    }
+    free(e);
+    if (!keep_root) vfs_rmdir(p);
+}
+static void sy_worker(void *a)
+{
+    int job = (int)(intptr_t)a;
+    sy_fixed = 0;
+    if (job == SY_PERMS) {
+        static const char *roots[] = { "/dev_hdd0/game", "/dev_hdd0/GAMES", "/dev_hdd0/PS3ISO", "/dev_hdd0/PS2ISO", "/dev_hdd0/PSXISO", "/dev_hdd0/packages" };
+        for (unsigned i = 0; i < sizeof(roots) / sizeof(roots[0]); i++) if (vfs_exists(roots[i])) sy_chmod_tree(roots[i], 0);
+        snprintf(sy_msg, sizeof(sy_msg), T(S_SY_PERMS_DONE), sy_fixed);
+    } else if (job == SY_CACHE) {
+        sy_rm_tree("/dev_hdd1", 1);
+        snprintf(sy_msg, sizeof(sy_msg), T(S_SY_CACHE_DONE), sy_fixed);
+    }
+    sy_busy = 0;
+    sysThreadExit(0);
+}
+static void sy_start(int job)
+{
+    if (sy_busy) return;
+    sy_busy = 1; sy_msg[0] = 0;
+    if (sysThreadCreate(&sy_thr, sy_worker, (void *)(intptr_t)job, 1200, 0x10000, 0, "sysjob")) sy_busy = 0;
+}
+
+static void sy_pin_entered(const char *pin)
+{
+    if (sy_pin_mode == 1) {          /* set a new PIN: lock */
+        if (!pin[0]) return;
+        vfs_file_t *f = vfs_open_write(LOCK_FILE);
+        if (f) { vfs_write(f, pin, strlen(pin)); vfs_close(f); }
+        sy_load_lock();
+        show_toast(T(S_SY_LOCKED));
+    } else {                         /* unlock */
+        if (strcmp(pin, sy_lock_pin)) { show_toast(T(S_SY_BADPIN)); return; }
+        vfs_unlink(LOCK_FILE);
+        sy_load_lock();
+        show_toast(T(S_SY_UNLOCKED));
+    }
+}
+
+static void draw_tools_sys(void)
+{
+    tl_title(T(S_T_SYS), T(S_T_SYS_D));
+    static const int lab[SY_N] = { S_SY_BLIND, S_SY_PERMS, S_SY_CACHE, S_SY_LAST, S_SY_VMC, S_SY_THEMES, S_SY_MOVIAN, S_SY_LOCK, S_SY_RESTART };
+    float y = 74, rh = 38;
+    for (int i = 0; i < SY_N; i++) {
+        int on = i == sy_sel;
+        if (on) L_rrect_grad(28, y, SCR_W - 56, rh - 4, 10, WITH_ALPHA(C_ACC1, 200), WITH_ALPHA(C_ACC2, 200));
+        else L_rrect(28, y, SCR_W - 56, rh - 4, 10, RGBA8(255, 255, 255, 10));
+        L_text_fit(46, y + 8, 360, T(lab[i]), 13, 1, C_TEXT, ALIGN_LEFT);
+        char st[200] = "";
+        switch (i) {
+        case SY_BLIND: snprintf(st, sizeof(st), "%s", T(sy_blind ? S_SY_ON : S_SY_OFF)); break;
+        case SY_LAST: snprintf(st, sizeof(st), "%s", sy_last[0] ? (strrchr(sy_last, '/') ? strrchr(sy_last, '/') + 1 : sy_last) : "-"); break;
+        case SY_LOCK: snprintf(st, sizeof(st), "%s", T(fm_locked ? S_SY_ON : S_SY_OFF)); break;
+        case SY_VMC: snprintf(st, sizeof(st), "%s", VMC_DIR); break;
+        case SY_THEMES: snprintf(st, sizeof(st), "%s", THEME_DIR); break;
+        case SY_PERMS: case SY_CACHE: if (sy_busy) snprintf(st, sizeof(st), "%s", T(S_SY_WORKING)); break;
+        }
+        L_text_fit(SCR_W - 46, y + 9, SCR_W - 460, st, 11, 0, on ? C_TEXT : C_DIM, ALIGN_RIGHT);
+        y += rh;
+    }
+    if (sy_msg[0]) L_text_fit(SCR_W / 2, y + 6, SCR_W - 80, sy_msg, 12, 1, RGBA8(110, 230, 140, 255), ALIGN_CENTER);
+}
+
+static void handle_tools_sys(void)
+{
+    if (in_pressed & B_CANCEL) { tl_scr = TS_HUB; return; }
+    if (in_active & B_UP) sy_sel = (sy_sel + SY_N - 1) % SY_N;
+    if (in_active & B_DOWN) sy_sel = (sy_sel + 1) % SY_N;
+    if (!(in_pressed & B_OK)) return;
+    switch (sy_sel) {
+    case SY_BLIND: {
+        int r = blind_mount(!sy_blind);
+        sy_refresh();
+        show_toast(r == 0 ? T(sy_blind ? S_SY_BLIND_ON : S_SY_BLIND_OFF) : T(S_SY_FAILED));
+        if (r == 0) ui = UI_SCANNING;      /* drive list picks /dev_blind up */
+        break; }
+    case SY_PERMS: case SY_CACHE: sy_start(sy_sel); break;
+    case SY_LAST: {
+        vfs_file_t *f = vfs_open_read(LAST_GAME_FILE);
+        if (!f) { show_toast(T(S_SY_NOLAST)); break; }
+        char b[3000] = ""; int64_t r = vfs_read(f, b, sizeof(b) - 1); vfs_close(f);
+        if (r <= 0) break;
+        b[r] = 0;
+        char *ln[4] = { b, NULL, NULL, NULL };
+        for (int k = 1; k < 4; k++) { char *nl = strchr(ln[k - 1], '\n'); if (!nl) break; *nl = 0; ln[k] = nl + 1; }
+        if (!ln[3]) break;
+        ln[3][strcspn(ln[3], "\n")] = 0;
+        launch_sys = atoi(ln[0]);
+        snprintf(launch_src, sizeof(launch_src), "%s", ln[1]);
+        snprintf(launch_core, sizeof(launch_core), "%s", ln[2]);
+        snprintf(launch_core_name, sizeof(launch_core_name), "%s", ln[3]);
+        if (!vfs_exists(launch_src)) { show_toast(T(S_SY_NOLAST)); break; }
+        confirm_sel = 0;
+        open_modal(UI_CONFIRM_LAUNCH);
+        break; }
+    case SY_VMC: vfs_mkdir("/dev_hdd0/savedata"); vfs_mkdir(VMC_DIR); ui = UI_BROWSE; open_path_anywhere(VMC_DIR, NULL); break;
+    case SY_THEMES: vfs_mkdir(THEME_DIR); ui = UI_BROWSE; open_path_anywhere(THEME_DIR, NULL); break;
+    case SY_MOVIAN:
+        if (!find_movian()) { show_toast(T(S_SY_NOMOVIAN)); break; }
+        snprintf(pending_self, sizeof(pending_self), "%s", movian_self); pending_arg[0] = 0;
+        quit_req = 1;
+        break;
+    case SY_LOCK:
+        sy_pin_mode = fm_locked ? 2 : 1;
+        osk_purpose = 18;
+        if (osk_open(T(fm_locked ? S_SY_PIN_ENTER : S_SY_PIN_NEW), "")) ui = UI_OSK;
+        break;
+    case SY_RESTART: reboot_req = 1; quit_req = 1; break;
+    }
+}
+
 /* ---------------------------------------------------------------- dispatch */
 static void tools_open(void) { tl_scr = TS_HUB; tl_anim = 0; tl_scan_dests(); ui = UI_TOOLS; }
 
@@ -828,6 +1018,7 @@ static void draw_tools(void)
         case TS_UPD: draw_tools_upd(); break;
         case TS_NET: draw_tools_net(); break;
         case TS_RP: draw_tools_rp(); break;
+        case TS_SYS: draw_tools_sys(); break;
     }
 }
 
@@ -843,6 +1034,7 @@ static void draw_tools_hints(void)
         case TS_DL: h[n++] = (hint_t){ ok_icon, S_DL_ACT }; h[n++] = (hint_t){ BTN_SQUARE, S_DL_ADD }; h[n++] = (hint_t){ BTN_TRIANGLE, S_DL_REMOVE }; break;
         case TS_UPD: if (up_view) { h[n++] = (hint_t){ ok_icon, S_DOWNLOAD }; } else { h[n++] = (hint_t){ ok_icon, S_UPD_CHECK }; h[n++] = (hint_t){ BTN_SQUARE, S_UPD_BYID }; } break;
         case TS_NET: h[n++] = (hint_t){ ok_icon, S_OPEN }; h[n++] = (hint_t){ BTN_SQUARE, S_NET_ADD }; h[n++] = (hint_t){ BTN_TRIANGLE, S_DELETE_ACT }; break;
+        case TS_SYS: h[n++] = (hint_t){ ok_icon, S_SY_RUN }; break;
         case TS_RP: if (rp_confirm) h[n++] = (hint_t){ ok_icon, S_RP_CONFIRM }; else if (!rp_have) h[n++] = (hint_t){ ok_icon, S_RP_REGISTER }; else h[n++] = (hint_t){ BTN_SQUARE, S_RP_NEW }; if (rp_pending) h[n++] = (hint_t){ BTN_TRIANGLE, S_RP_RESTART }; h[n++] = (hint_t){ BTN_SELECT, S_RP_DUMP }; break;
     }
     h[n++] = (hint_t){ cancel_icon, S_BACK };
@@ -855,10 +1047,10 @@ static void handle_tools(void)
     case TS_HUB: {
         uint32_t L = RTL() ? B_RIGHT : B_LEFT, R = RTL() ? B_LEFT : B_RIGHT;
         if (in_pressed & B_CANCEL) { ui = UI_BROWSE; return; }
-        if ((in_active & R) && tl_sel % 4 < 3 && tl_sel + 1 < TL_N) tl_sel++;
-        if ((in_active & L) && tl_sel % 4 > 0) tl_sel--;
-        if ((in_active & B_DOWN) && tl_sel < 4) { tl_sel += 4; if (tl_sel >= TL_N) tl_sel = TL_N - 1; }
-        if ((in_active & B_UP) && tl_sel >= 4) tl_sel -= 4;
+        if ((in_active & R) && tl_sel % TL_COLS < TL_COLS - 1 && tl_sel + 1 < TL_N) tl_sel++;
+        if ((in_active & L) && tl_sel % TL_COLS > 0) tl_sel--;
+        if ((in_active & B_DOWN) && tl_sel < TL_COLS) { tl_sel += TL_COLS; if (tl_sel >= TL_N) tl_sel = TL_N - 1; }
+        if ((in_active & B_UP) && tl_sel >= TL_COLS) tl_sel -= TL_COLS;
         if (in_pressed & B_OK) {
             tl_scan_dests();
             if (tl_sel == 0) { tl_scr = TS_DISC; dc_dest = 0; for (int k = 0; k < tl_ndest; k++) if (vols[tl_dests[k]].kind == 1) { dc_dest = k; break; } dc_start_probe(); }
@@ -868,7 +1060,8 @@ static void handle_tools(void)
             else if (tl_sel == 4) { tl_scr = TS_DL; dl_sel = 0; }
             else if (tl_sel == 5) { tl_scr = TS_UPD; up_scan(); }
             else if (tl_sel == 6) { tl_scr = TS_NET; nt_sel = 0; }
-            else { tl_scr = TS_RP; rp_refresh(); }
+            else if (tl_sel == 7) { tl_scr = TS_RP; rp_refresh(); }
+            else { tl_scr = TS_SYS; sy_sel = 0; sy_refresh(); }
         }
         break;
     }
@@ -880,6 +1073,7 @@ static void handle_tools(void)
     case TS_UPD: handle_tools_upd(); break;
     case TS_NET: handle_tools_net(); break;
     case TS_RP: handle_tools_rp(); break;
+    case TS_SYS: handle_tools_sys(); break;
     }
 }
 

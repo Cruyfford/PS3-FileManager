@@ -42,6 +42,7 @@
 #include "patcher.h"
 #include "hubapi.h"
 #include "vfs_smb.h"
+#include "vfs_net.h"
 #include "dlmgr.h"
 #include "updates.h"
 #include "rpreg.h"
@@ -200,6 +201,16 @@ static void path_join(char *out, int n, const char *dir, const char *name)
 /* strips the last component; keeps "ntfs0:/" and "0:/" roots intact */
 static int path_parent(char *p, char *child, int cn)
 {
+    if (!strncmp(p, "ps3net://", 9)) {       /* ps3net://host/ is the root */
+        size_t l = strlen(p);
+        if (l && p[l - 1] == '/') p[--l] = 0;
+        char *s = strrchr(p, '/');
+        if (!s || s < p + 9) { strcat(p, "/"); return 0; }
+        if (child) snprintf(child, cn, "%s", s + 1);
+        *s = 0;
+        if (!strchr(p + 9, '/')) strcat(p, "/");
+        return 1;
+    }
     if (!strncmp(p, "smb://", 6)) {          /* smb://server/share/ is the root */
         size_t l = strlen(p);
         if (l && p[l - 1] == '/') p[--l] = 0;
@@ -1048,9 +1059,11 @@ static int cursor_is_pkg_folder(void)
 /* where tool output goes: this folder if writable, otherwise the HDD */
 static const char *output_dir(void) { return cur_writable() ? cwd : "/dev_hdd0/packages"; }
 
+static int fm_locked;                 /* Tools > System > Lock: no copy / move / delete / rename */
 static int menu_enabled(int m)
 {
     int has = ent_count > 0;
+    if (fm_locked && (m == M_COPY || m == M_CUT || m == M_PASTE || m == M_DELETE || m == M_RENAME || m == M_COPY_OTHER || m == M_MOVE_OTHER || m == M_NEWDIR)) return 0;
     switch (m) {
         case M_OPEN: return has && ents[sel].is_dir && !marked_count();
         case M_INSTALL: return count_targets(1, NULL) > 0;
@@ -2626,8 +2639,13 @@ static void draw_confirm_launch(void)
     draw_button_row(SCR_W / 2, y + h - 56, T(S_LAUNCH), T(S_CANCEL), confirm_sel, C_OKC);
 }
 
+#define LAST_GAME_FILE APP_DIR "/last_game.txt"
 static void do_launch(void)
 {
+    {   /* remember it for Tools > System > Last game */
+        vfs_file_t *lf = vfs_open_write(LAST_GAME_FILE);
+        if (lf) { char t[3000]; int l = snprintf(t, sizeof(t), "%d\n%s\n%s\n%s\n", launch_sys, launch_src, launch_core, launch_core_name); vfs_write(lf, t, l); vfs_close(lf); }
+    }
     char native[1400];
     if (launch_sys == SYS_MOVIAN) {
         ui = UI_BROWSE;
@@ -2980,6 +2998,11 @@ static void handle_osk(void)
         if (r == OSK_RESULT_OK) nt_next_step(out);
         return;
     }
+    if (osk_purpose == 18) {
+        ui = UI_TOOLS;
+        if (r == OSK_RESULT_OK) sy_pin_entered(out);
+        return;
+    }
     if (osk_purpose == 17) {
         ui = UI_TOOLS;
         if (r == OSK_RESULT_OK && out[0]) rp_do_register(out);
@@ -3038,6 +3061,7 @@ int main(void)
     ents = calloc(MAX_ENTRIES, sizeof(entry_t));
     covers_init(APP_DIR "/covers");
     fav_load();
+    sy_load_lock();
     dl_init(APP_DIR "/downloads.txt");
     smb_shares_load(SMB_FILE);
     subdl_load_key(SUBKEY_FILE);
@@ -3255,7 +3279,7 @@ int main(void)
             gfx_end_frame();
             continue;
         }
-        if (ui == UI_TOOLS || (ui == UI_OSK && (osk_purpose == 5 || (osk_purpose >= 14 && osk_purpose <= 17))) || (ops_ret_tools && (ui == UI_PROGRESS_OPS || ui == UI_RESULT_OPS))) {
+        if (ui == UI_TOOLS || (ui == UI_OSK && (osk_purpose == 5 || (osk_purpose >= 14 && osk_purpose <= 18))) || (ops_ret_tools && (ui == UI_PROGRESS_OPS || ui == UI_RESULT_OPS))) {
             draw_background(t);
             /* don't read USB save icons while a background restore is using the same FAT/exFAT drive */
             if (ui == UI_TOOLS || ui == UI_OSK) draw_tools();
