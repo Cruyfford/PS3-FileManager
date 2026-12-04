@@ -13,6 +13,7 @@
 #include <string.h>
 #include <strings.h>
 #include <malloc.h>
+#include <unistd.h>
 #include <ctype.h>
 
 #ifndef PART_SZ
@@ -222,16 +223,31 @@ static int bd_open(void)
 }
 static void bd_close(void) { if (bd_fd >= 0) sys_storage_close(bd_fd); bd_fd = -1; }
 
+static int atapi_rc;        /* last lv2 result of an ATAPI command (diagnostics) */
 static int atapi_in(const uint8_t *pkt, uint8_t *buf, uint32_t len)
 {
     struct lv2_atapi_cmnd_block c;
     for (int tries = 0; tries < 2; tries++) {
         sys_storage_init_atapi_cmnd(&c, len, atapi_proto, ATAPI_DIR_READ);
         memcpy(c.pkt, pkt, 12);
-        if (sys_storage_send_atapi_command(bd_fd, &c, buf) == 0) return 0;
+        if ((atapi_rc = sys_storage_send_atapi_command(bd_fd, &c, buf)) == 0) return 0;
         atapi_proto = atapi_proto == ATAPI_DMA_PROTO ? ATAPI_PIO_DATA_IN_PROTO : ATAPI_DMA_PROTO;
     }
     return -1;
+}
+
+/* storage manager calls (syscall 864) used by ManaGunZ before reading discs:
+   0x5007/0x43 = authenticate the BD drive, 0x5004/0x29 = reset it */
+static int bd_auth(void)
+{
+    int func = 0x43;
+    lv2syscall2(864, 0x5007, (uint64_t)&func);
+    return_to_user_prog(int);
+}
+static int bd_reset(void)
+{
+    lv2syscall2(864, 0x5004, 0x29);
+    return_to_user_prog(int);
 }
 
 /* lv2 storage read with explicit mode / flags (sys_storage_read always passes 0 / 0) */
@@ -243,7 +259,7 @@ static int st_read(int fd, uint64_t mode, uint32_t lba, uint32_t n, uint8_t *buf
 
 /* Several ways to read 2048-byte sectors; the first one that works on this disc is kept.
    The result codes of every attempt are kept for the error message. */
-static char bd_diag[160];
+static char bd_diag[300];
 
 static int bd_try(int m, uint32_t lba, uint32_t n, uint8_t *out, int *code)
 {
@@ -258,7 +274,7 @@ static int bd_try(int m, uint32_t lba, uint32_t n, uint8_t *out, int *code)
             uint8_t p12[12] = { 0xA8, 0, l >> 24, l >> 16, l >> 8, l, c >> 24, c >> 16, c >> 8, c, 0, 0 };
             uint8_t p10[12] = { 0x28, 0, l >> 24, l >> 16, l >> 8, l, 0, c >> 8, c, 0, 0, 0 };
             rc = atapi_in(m == 2 ? p12 : p10, out + (size_t)done * 2048, c * 2048);
-            if (rc) break;
+            if (rc) { rc = atapi_rc; break; }
             done += c;
         }
         break; }
@@ -276,6 +292,26 @@ static int bd_read2048(src_t *s, uint32_t lba, uint32_t n, uint8_t *out)
     for (int m = 0; m < 4; m++) {
         if (!bd_try(m, lba, n, out, &code)) { bd_method = m; return 0; }
         o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " m%d=%X", m, (unsigned)code);
+    }
+    /* still nothing: authenticate the drive, then reset + authenticate + reopen, retrying after each */
+    static int unlock_tried;
+    if (unlock_tried) return -1;
+    unlock_tried = 1;
+    int a = bd_auth();
+    o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " | auth=%X", (unsigned)a);
+    for (int m = 0; m < 4; m++) {
+        if (!bd_try(m, lba, n, out, &code)) { bd_method = m; return 0; }
+        o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " %X", (unsigned)code);
+    }
+    int r = bd_reset();
+    sys_storage_close(bd_fd); bd_fd = -1;
+    for (int w = 0; w < 30; w++) { usleep(200000); if (!bd_open()) break; }   /* the drive needs a moment */
+    a = bd_auth();
+    o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " | reset=%X auth=%X", (unsigned)r, (unsigned)a);
+    if (bd_fd < 0) return -1;
+    for (int m = 0; m < 4; m++) {
+        if (!bd_try(m, lba, n, out, &code)) { bd_method = m; return 0; }
+        o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " %X", (unsigned)code);
     }
     return -1;
 }
@@ -712,7 +748,7 @@ static int dump_sectors(src_t *s, sw_t *w, uint32_t from, uint32_t to, int sz)
         if (s->raw(s, lba, k, cbuf)) {
             /* retry sector by sector */
             for (uint32_t i = 0; i < k; i++) {
-                if (s->raw(s, lba + i, 1, cbuf + i * sz)) { char m[220]; snprintf(m, sizeof(m), "LBA %u  %s", lba + i, bd_diag); seterr(m); return OPE_READ; }
+                if (s->raw(s, lba + i, 1, cbuf + i * sz)) { char m[360]; snprintf(m, sizeof(m), "LBA %u  %s", lba + i, bd_diag); seterr(m); return OPE_READ; }
             }
         }
         int err = sw_write(w, cbuf, k * sz);
