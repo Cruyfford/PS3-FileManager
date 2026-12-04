@@ -210,7 +210,9 @@ static int img_open(src_t *s, const char *path)
 /* ---- the Blu-ray drive */
 static int bd_fd = -1;
 static int bd_method = -1;   /* sector read method that works on the current disc */
-#define FM_DISC_BUILD "d4"
+#define FM_DISC_BUILD "d5"
+/* DVD read staging buffer: aligned for direct storage transfers. */
+static uint8_t *bd_bounce;
 static int atapi_proto = ATAPI_DMA_PROTO;
 
 static int bd_open(void)
@@ -222,7 +224,7 @@ static int bd_open(void)
     bd_method = -1;
     return 0;
 }
-static void bd_close(void) { if (bd_fd >= 0) sys_storage_close(bd_fd); bd_fd = -1; }
+static void bd_close(void) { if (bd_fd >= 0) sys_storage_close(bd_fd); bd_fd = -1; free(bd_bounce); bd_bounce = NULL; }
 
 static int atapi_rc;        /* last lv2 result of an ATAPI command (diagnostics) */
 static int atapi_in(const uint8_t *pkt, uint8_t *buf, uint32_t len)
@@ -269,6 +271,18 @@ static int bd_try(int m, uint32_t lba, uint32_t n, uint8_t *out, int *code)
     switch (m) {
     case 0: rc = st_read(bd_fd, 0, lba, n, out, &r, 0); if (!rc && r != n) rc = -2; break;
     case 1: rc = st_read(bd_fd, 0, lba, n, out, &r, 0x22); if (!rc && r != n) rc = -2; break;
+    case 4: { /* DVD storage read flag 0x02, with aligned staging and bounded retries. */
+        if (!n || n > CHUNK) { rc = -2; break; }
+        if (!bd_bounce) bd_bounce = memalign(65536, CHUNK * 2048);
+        if (!bd_bounce) { rc = -3; break; }
+        for (int t = 0; t < 3; t++) {
+            r = 0;
+            rc = st_read(bd_fd, 0, lba, n, bd_bounce, &r, 0x02);
+            if (!rc && r == n) { memcpy(out, bd_bounce, (size_t)n * 2048); break; }
+            if (!rc) rc = -2;
+            if (t < 2) usleep(100000);
+        }
+        break; }
     case 2: case 3: {               /* READ(12) / READ(10) straight to the drive */
         for (uint32_t done = 0; done < n; ) {
             uint32_t c = n - done > 16 ? 16 : n - done, l = lba + done;
@@ -289,8 +303,10 @@ static int bd_read2048(src_t *s, uint32_t lba, uint32_t n, uint8_t *out)
     (void)s;
     int code;
     if (bd_method >= 0) for (int t = 0; t < 3; t++) if (!bd_try(bd_method, lba, n, out, &code)) return 0;
+    static const int methods[] = { 4, 0, 1, 2, 3 };
     int o = snprintf(bd_diag, sizeof(bd_diag), "lba %u:", lba);
-    for (int m = 0; m < 4; m++) {
+    for (unsigned i = 0; i < sizeof(methods)/sizeof(methods[0]); i++) {
+        int m = methods[i];
         if (!bd_try(m, lba, n, out, &code)) { bd_method = m; return 0; }
         o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " m%d=%X", m, (unsigned)code);
     }
@@ -303,7 +319,8 @@ static int bd_read2048(src_t *s, uint32_t lba, uint32_t n, uint8_t *out)
     int o0 = o;
     int a = bd_auth();
     o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " | auth=%X", (unsigned)a);
-    for (int m = 0; m < 4; m++) {
+    for (unsigned i = 0; i < sizeof(methods)/sizeof(methods[0]); i++) {
+        int m = methods[i];
         if (!bd_try(m, lba, n, out, &code)) { bd_method = m; return 0; }
         o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " %X", (unsigned)code);
     }
@@ -312,7 +329,8 @@ static int bd_read2048(src_t *s, uint32_t lba, uint32_t n, uint8_t *out)
     for (int w = 0; w < 30; w++) { usleep(200000); if (!bd_open()) break; }   /* the drive needs a moment */
     a = bd_auth();
     o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " | reset=%X auth=%X", (unsigned)r, (unsigned)a);
-    if (bd_fd >= 0) for (int m = 0; m < 4; m++) {
+    if (bd_fd >= 0) for (unsigned i = 0; i < sizeof(methods)/sizeof(methods[0]); i++) {
+        int m = methods[i];
         if (!bd_try(m, lba, n, out, &code)) { bd_method = m; return 0; }
         o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " %X", (unsigned)code);
     }
@@ -833,7 +851,7 @@ int disc_dump(int mode, const char *dst, volatile int *cancel, disc_cb cb, volat
     disc_info_t d;
     if (probe(&d)) { bd_close(); seterr("/dev_bdvd"); return OPE_OPEN_SRC; }
     cbuf = memalign(128, 1024 * 1024 + CHUNK * 2352);
-    if (!cbuf) return OPE_MEM;
+    if (!cbuf) { bd_close(); return OPE_MEM; }
     vfs_mkdir(dst);
     int err;
     if (d.type == DISC_PS3) {
