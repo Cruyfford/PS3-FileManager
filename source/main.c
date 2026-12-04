@@ -1296,7 +1296,16 @@ static void draw_result_ops(void)
             static const int map[] = { S_ERR_MEM, S_E_SPACE_DST, S_ERR_OPEN_SRC, S_E_OPEN_DST, S_ERR_READ, S_ERR_WRITE, S_MKDIR_FAIL, S_E_DELETE, S_E_INTO_SELF, S_ERR_MEM };
             int ec = s->error >= 0 && s->error < 10 ? s->error : 9;
             gfx_text(cx, y + 128, T(map[ec]), 13, 0, C_DIM, ALIGN_CENTER);
-            if (s->error_path[0]) gfx_text_fit(cx, y + 148, w - 50, s->error_path, 10, 0, C_DIM, ALIGN_CENTER);
+            if (s->error_path[0]) {          /* long diagnostics wrap onto up to 3 lines */
+                const char *p = s->error_path;
+                for (int ln = 0; ln < 3 && *p; ln++) {
+                    char row[96]; int k = (int)strlen(p);
+                    if (k > 90) { k = 90; while (k > 40 && p[k] != ' ') k--; }
+                    memcpy(row, p, k); row[k] = 0;
+                    gfx_text_fit(cx, y + 146 + ln * 13, w - 40, row, 10, 0, C_DIM, ALIGN_CENTER);
+                    p += k; while (*p == ' ') p++;
+                }
+            }
         }
     }
     draw_button_row(cx, y + h - 56, T(S_CLOSE), NULL, 0, C_ACC1);
