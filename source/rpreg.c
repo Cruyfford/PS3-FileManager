@@ -12,7 +12,7 @@
 static const uint8_t TERM[5] = { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE };
 
 typedef struct { uint32_t off; const char *name; uint16_t len; } rkey_t;
-typedef struct { uint16_t flags, koff, unk; uint8_t typ; uint16_t len; const uint8_t *d; } rval_t;
+typedef struct { uint16_t flags, koff, unk; uint8_t typ, term; uint16_t len; const uint8_t *d; } rval_t;
 typedef struct {
     const uint8_t *b; size_t n;
     rkey_t *keys; int nk;
@@ -55,8 +55,9 @@ static int xr_parse(xreg_t *x, const uint8_t *b, size_t n, char *err, int errn)
         if (p + 5 > n) FAIL("value table: no terminator");
         if (!memcmp(b + p, TERM, 5)) break;
         if (p + 10 > n) FAIL("value table: no terminator");
-        rval_t v = { be16(b + p), be16(b + p + 2), be16(b + p + 4), b[p + 8], be16(b + p + 6), b + p + 9 };
-        if (p + 10 + v.len > n || b[p + 9 + v.len] != 0) FAIL("value table: bad entry at 0x%X", (unsigned)p);
+        rval_t v = { be16(b + p), be16(b + p + 2), be16(b + p + 4), b[p + 8], 0, be16(b + p + 6), b + p + 9 };
+        if (p + 10 + v.len > n) FAIL("value table: bad entry at 0x%X (flags %04X len %u)", (unsigned)p, v.flags, v.len);
+        v.term = b[p + 9 + v.len];               /* usually 0, but not always: kept as found */
         /* flags 0x7A marks a deleted/free entry; live entries (usually 0x0000) point at a key.
            Entries whose key can't be found are kept as they are and never touched. */
         if (x->nv == cap) { cap *= 2; x->vals = realloc(x->vals, cap * sizeof(rval_t)); }
@@ -99,7 +100,7 @@ static uint8_t *xr_dump(const xreg_t *x, char *err, int errn)
     for (int i = 0; i < x->nv; i++) {
         const rval_t *v = &x->vals[i];
         put16(o + p, v->flags); put16(o + p + 2, v->koff); put16(o + p + 4, v->unk); put16(o + p + 6, v->len);
-        o[p + 8] = v->typ; memcpy(o + p + 9, v->d, v->len); o[p + 9 + v->len] = 0;
+        o[p + 8] = v->typ; memcpy(o + p + 9, v->d, v->len); o[p + 9 + v->len] = v->term;
         p += 10 + v->len;
     }
     memcpy(o + p, TERM, 5); p += 5;
