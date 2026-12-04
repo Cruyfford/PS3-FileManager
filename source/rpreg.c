@@ -203,6 +203,38 @@ int rp_register_buf(const uint8_t *buf, size_t len, const char *nick, const uint
     return 0;
 }
 
+/* text listing of every live entry whose key contains "premo" or "remote" (diagnostics) */
+int rp_dump_buf(const uint8_t *buf, size_t len, char *out, int n)
+{
+    xreg_t xs, *x = &xs;
+    char err[160];
+    if (xr_parse(x, buf, len, err, sizeof(err))) return snprintf(out, n, "parse error: %s\n", err);
+    int o = snprintf(out, n, "xRegistry: %d keys, %d values, values 0x%X-0x%X\n", x->nk, x->nv, (unsigned)x->vstart, (unsigned)x->vend);
+    for (int i = 0; i < x->nv && o < n - 200; i++) {
+        const rval_t *v = &x->vals[i];
+        uint16_t l; const char *k = key_name(x, v->koff, &l);
+        if (!k) continue;
+        char name[160]; int nl = l < 159 ? l : 159; memcpy(name, k, nl); name[nl] = 0;
+        if (!strstr(name, "premo") && !strstr(name, "emote")) continue;
+        o += snprintf(out + o, n - o, "%s%s t%u len%u term%02X: ", v->flags == 0x7A ? "[deleted] " : "", name, v->typ, v->len, v->term);
+        for (int j = 0; j < v->len && j < 40 && o < n - 4; j++) o += snprintf(out + o, n - o, "%02x", v->d[j]);
+        if (v->typ == 2 && v->len) {
+            o += snprintf(out + o, n - o, " \"");
+            for (int j = 0; j < v->len && j < 40 && o < n - 4; j++) out[o++] = (v->d[j] >= 32 && v->d[j] < 127) ? v->d[j] : '.';
+            o += snprintf(out + o, n - o, "\"");
+        }
+        o += snprintf(out + o, n - o, "\n");
+    }
+    o += snprintf(out + o, n - o, "--- all keys with premo/remote:\n");
+    for (int k = 0; k < x->nk && o < n - 200; k++) {
+        char name[160]; int nl = x->keys[k].len < 159 ? x->keys[k].len : 159;
+        memcpy(name, x->keys[k].name, nl); name[nl] = 0;
+        if (strstr(name, "premo") || strstr(name, "emote")) o += snprintf(out + o, n - o, "%04X %s\n", x->keys[k].off, name);
+    }
+    xr_free(x);
+    return o;
+}
+
 int rp_json(const rp_entry_t *e, char *out, int n)
 {
     char nk[128]; int j = 0;
@@ -256,6 +288,19 @@ static void random_bytes(uint8_t *out, int n)
         int c = n - o < 20 ? n - o : 20;
         memcpy(out + o, h, c); o += c;
     }
+}
+
+int rp_dump(const char *path)
+{
+    uint8_t *b; size_t n;
+    if (read_all(RP_REG_PATH, &b, &n)) return -1;
+    char *t = malloc(64 * 1024);
+    if (!t) { free(b); return -1; }
+    int l = rp_dump_buf(b, n, t, 64 * 1024);
+    free(b);
+    int r = write_all(path, (const uint8_t *)t, l, 0);
+    free(t);
+    return r;
 }
 
 int rp_list(rp_entry_t *out, int max, char *err, int errn)

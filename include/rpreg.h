@@ -26,7 +26,9 @@ int rp_register_buf(const uint8_t *buf, size_t len, const char *nick, const uint
 /* on the console */
 int rp_list(rp_entry_t *out, int max, char *err, int errn);                 /* -1 = can't read/parse */
 int rp_register(const char *nick, const char *backup_dir, rp_entry_t *ent, char *err, int errn);
-int rp_json(const rp_entry_t *e, char *out, int n);                           /* ps3rp.json text */
+int rp_json(const rp_entry_t *e, char *out, int n);
+int rp_dump_buf(const uint8_t *buf, size_t len, char *out, int n);         /* premo/remote entries as text */
+int rp_dump(const char *path);                           /* ps3rp.json text */
 int rp_load_saved(const char *json_path, rp_entry_t *e);                      /* 0 = ok */
 
 #endif

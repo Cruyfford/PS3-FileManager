@@ -798,6 +798,12 @@ static void handle_tools_rp(void)
     if (in_pressed & B_CANCEL) { if (rp_confirm) rp_confirm = 0; else tl_scr = TS_HUB; return; }
     if (rp_nreg < 0) return;
     if ((in_pressed & B_TRI) && rp_pending) { reboot_req = 1; quit_req = 1; return; }
+    if (in_pressed & B_SELECT) {          /* diagnostics: Remote Play part of the registry as text */
+        const char *dp = vfs_exists("/dev_usb000") ? "/dev_usb000/premo_dump.txt" : "/dev_hdd0/premo_dump.txt";
+        if (rp_dump(dp) == 0) { snprintf(rp_err, sizeof(rp_err), "Saved %s", dp); show_toast(rp_err); }
+        else show_toast(T(S_RP_FAIL));
+        return;
+    }
     int want = (in_pressed & B_OK) ? (!rp_have || rp_confirm) : (in_pressed & B_SQU) && rp_have && !rp_confirm;
     if (!want) return;
     if (!rp_confirm) { rp_confirm = 1; return; }
@@ -837,7 +843,7 @@ static void draw_tools_hints(void)
         case TS_DL: h[n++] = (hint_t){ ok_icon, S_DL_ACT }; h[n++] = (hint_t){ BTN_SQUARE, S_DL_ADD }; h[n++] = (hint_t){ BTN_TRIANGLE, S_DL_REMOVE }; break;
         case TS_UPD: if (up_view) { h[n++] = (hint_t){ ok_icon, S_DOWNLOAD }; } else { h[n++] = (hint_t){ ok_icon, S_UPD_CHECK }; h[n++] = (hint_t){ BTN_SQUARE, S_UPD_BYID }; } break;
         case TS_NET: h[n++] = (hint_t){ ok_icon, S_OPEN }; h[n++] = (hint_t){ BTN_SQUARE, S_NET_ADD }; h[n++] = (hint_t){ BTN_TRIANGLE, S_DELETE_ACT }; break;
-        case TS_RP: if (rp_confirm) h[n++] = (hint_t){ ok_icon, S_RP_CONFIRM }; else if (!rp_have) h[n++] = (hint_t){ ok_icon, S_RP_REGISTER }; else h[n++] = (hint_t){ BTN_SQUARE, S_RP_NEW }; if (rp_pending) h[n++] = (hint_t){ BTN_TRIANGLE, S_RP_RESTART }; break;
+        case TS_RP: if (rp_confirm) h[n++] = (hint_t){ ok_icon, S_RP_CONFIRM }; else if (!rp_have) h[n++] = (hint_t){ ok_icon, S_RP_REGISTER }; else h[n++] = (hint_t){ BTN_SQUARE, S_RP_NEW }; if (rp_pending) h[n++] = (hint_t){ BTN_TRIANGLE, S_RP_RESTART }; h[n++] = (hint_t){ BTN_SELECT, S_RP_DUMP }; break;
     }
     h[n++] = (hint_t){ cancel_icon, S_BACK };
     draw_hints(h, n);

@@ -397,6 +397,7 @@ static const char *en[S_COUNT] = {
     [S_RP_PHONE] = "In PS3 Hub: Stream tab > 'Get keys from PS3' (phone link is on)",
     [S_RP_PHONE_OFF] = "Phone link is off - type the keys above into PS3 Hub",
     [S_RP_SLOTS] = "Registered Remote Play devices on this PS3: %d of 8",
+    [S_RP_DUMP] = "Save report",
 };
 
 static const char *ar[S_COUNT] = {
@@ -794,6 +795,7 @@ static const char *ar[S_COUNT] = {
     [S_RP_PHONE] = "في PS3 Hub: تبويب البث ← 'جلب المفاتيح من الجهاز' (ربط الجوال يعمل)",
     [S_RP_PHONE_OFF] = "ربط الجوال متوقف - اكتب المفاتيح أعلاه في PS3 Hub",
     [S_RP_SLOTS] = "الأجهزة المسجلة لـ Remote Play في هذا الجهاز: %d من 8",
+    [S_RP_DUMP] = "حفظ تقرير",
 };
 
 const char *T(int id)
