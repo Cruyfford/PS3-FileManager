@@ -8,6 +8,7 @@
 #include "vfs.h"
 #include "pkgtool.h"
 #include "storage.h"
+#include "isogen.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -210,7 +211,7 @@ static int img_open(src_t *s, const char *path)
 /* ---- the Blu-ray drive */
 static int bd_fd = -1;
 static int bd_method = -1;   /* sector read method that works on the current disc */
-#define FM_DISC_BUILD "d5"
+#define FM_DISC_BUILD "d6"
 /* DVD read staging buffer: aligned for direct storage transfers. */
 static uint8_t *bd_bounce;
 static int atapi_proto = ATAPI_DMA_PROTO;
@@ -853,6 +854,16 @@ static int dump_cd(const disc_info_t *d, const char *dst, char *out, int on, vol
     return 0;
 }
 
+static sw_t *g_sw;
+static int isogen_wr(void *ctx, const uint8_t *b, uint32_t n) { (void)ctx; return sw_write(g_sw, b, n); }
+static void isogen_prog(uint64_t add) { if (g_cb) g_cb(add, NULL); }
+static int dump_sectors_err(src_t *s)
+{
+    (void)s;
+    char m[360]; snprintf(m, sizeof(m), "[" FM_DISC_BUILD "] LBA 16  %s", bd_diag); seterr(m);
+    return OPE_READ;
+}
+
 static int dump_dvd(const disc_info_t *d, const char *dst, char *out, int on, volatile uint64_t *total)
 {
     char base[200], path[1024], fn[256];
@@ -865,6 +876,25 @@ static int dump_dvd(const disc_info_t *d, const char *dst, char *out, int on, vo
     memset(&dsrc, 0, sizeof(dsrc)); dsrc.raw = bd_read2048; dsrc.ssize = 2048;
     if (g_cb) g_cb(0, fn);
     sw_t w;
+    /* can the drive be read sector by sector? If not (PS2 DVD on a console without PS2 hardware),
+       build the ISO from the files lv2 exposes at /dev_ps2disc, like multiMAN does */
+    int raw_ok = bd_read2048(&dsrc, 16, 1, cbuf) == 0;
+    if (!raw_ok) {
+        ps2disc_mount();
+        int have = 0;
+        for (int t = 0; t < 10 && !(have = vfs_exists("/dev_ps2disc/SYSTEM.CNF") || vfs_exists("/dev_ps2disc/system.cnf")); t++) usleep(200000);
+        if (!have) return dump_sectors_err(&dsrc);
+        int err = sw_open(&w, path, vfs_4gb_limit(dst));
+        if (err) return err;
+        char e[200] = "";
+        g_sw = &w;
+        int r = isogen_build("/dev_ps2disc", d->id[0] ? d->id : "PS2DISC", isogen_wr, NULL, g_cancel, isogen_prog, (uint64_t *)total, e, sizeof(e));
+        g_sw = NULL;
+        err = r ? OPE_READ : 0;
+        if (r && !CANCELLED) { char m[260]; snprintf(m, sizeof(m), "[" FM_DISC_BUILD "] ISO from /dev_ps2disc: %s", e); seterr(m); }
+        sw_close(&w, err || CANCELLED);
+        return err;
+    }
     int err = sw_open(&w, path, vfs_4gb_limit(dst));
     if (err) return err;
     err = dump_sectors(&dsrc, &w, 0, (uint32_t)d->sectors, 2048);
