@@ -208,6 +208,7 @@ static int img_open(src_t *s, const char *path)
 
 /* ---- the Blu-ray drive */
 static int bd_fd = -1;
+static int bd_method = -1;   /* sector read method that works on the current disc */
 static int atapi_proto = ATAPI_DMA_PROTO;
 
 static int bd_open(void)
@@ -216,6 +217,7 @@ static int bd_open(void)
     int fd;
     if (sys_storage_open(BD_DEVICE, &fd)) return -1;
     bd_fd = fd;
+    bd_method = -1;
     return 0;
 }
 static void bd_close(void) { if (bd_fd >= 0) sys_storage_close(bd_fd); bd_fd = -1; }
@@ -232,22 +234,50 @@ static int atapi_in(const uint8_t *pkt, uint8_t *buf, uint32_t len)
     return -1;
 }
 
+/* lv2 storage read with explicit mode / flags (sys_storage_read always passes 0 / 0) */
+static int st_read(int fd, uint64_t mode, uint32_t lba, uint32_t n, uint8_t *buf, uint32_t *r, uint64_t flags)
+{
+    lv2syscall7(602, fd, mode, lba, n, (uint64_t)buf, (uint64_t)r, flags);
+    return_to_user_prog(int);
+}
+
+/* Several ways to read 2048-byte sectors; the first one that works on this disc is kept.
+   The result codes of every attempt are kept for the error message. */
+static char bd_diag[160];
+
+static int bd_try(int m, uint32_t lba, uint32_t n, uint8_t *out, int *code)
+{
+    uint32_t r = 0;
+    int rc = -1;
+    switch (m) {
+    case 0: rc = st_read(bd_fd, 0, lba, n, out, &r, 0); if (!rc && r != n) rc = -2; break;
+    case 1: rc = st_read(bd_fd, 0, lba, n, out, &r, 0x22); if (!rc && r != n) rc = -2; break;
+    case 2: case 3: {               /* READ(12) / READ(10) straight to the drive */
+        for (uint32_t done = 0; done < n; ) {
+            uint32_t c = n - done > 16 ? 16 : n - done, l = lba + done;
+            uint8_t p12[12] = { 0xA8, 0, l >> 24, l >> 16, l >> 8, l, c >> 24, c >> 16, c >> 8, c, 0, 0 };
+            uint8_t p10[12] = { 0x28, 0, l >> 24, l >> 16, l >> 8, l, 0, c >> 8, c, 0, 0, 0 };
+            rc = atapi_in(m == 2 ? p12 : p10, out + (size_t)done * 2048, c * 2048);
+            if (rc) break;
+            done += c;
+        }
+        break; }
+    }
+    *code = rc;
+    return rc;
+}
+
 static int bd_read2048(src_t *s, uint32_t lba, uint32_t n, uint8_t *out)
 {
     (void)s;
-    uint32_t r = 0;
-    for (int t = 0; t < 3; t++) if (sys_storage_read(bd_fd, lba, n, out, &r) == 0 && r == n) return 0;
-    /* some discs (DVD-ROM, PS2 DVD) refuse the storage read: ask the drive directly with READ(12) */
-    for (uint32_t done = 0; done < n; ) {
-        uint32_t c = n - done > 16 ? 16 : n - done;
-        uint32_t l = lba + done;
-        uint8_t pkt[12] = { 0xA8, 0, l >> 24, l >> 16, l >> 8, l, c >> 24, c >> 16, c >> 8, c, 0, 0 };
-        int ok = 0;
-        for (int t = 0; t < 3 && !ok; t++) ok = atapi_in(pkt, out + (size_t)done * 2048, c * 2048) == 0;
-        if (!ok) return -1;
-        done += c;
+    int code;
+    if (bd_method >= 0) for (int t = 0; t < 3; t++) if (!bd_try(bd_method, lba, n, out, &code)) return 0;
+    int o = snprintf(bd_diag, sizeof(bd_diag), "lba %u:", lba);
+    for (int m = 0; m < 4; m++) {
+        if (!bd_try(m, lba, n, out, &code)) { bd_method = m; return 0; }
+        o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " m%d=%X", m, (unsigned)code);
     }
-    return 0;
+    return -1;
 }
 
 static int cd_audio_flag;   /* current track is CD-DA */
@@ -682,7 +712,7 @@ static int dump_sectors(src_t *s, sw_t *w, uint32_t from, uint32_t to, int sz)
         if (s->raw(s, lba, k, cbuf)) {
             /* retry sector by sector */
             for (uint32_t i = 0; i < k; i++) {
-                if (s->raw(s, lba + i, 1, cbuf + i * sz)) { char m[64]; snprintf(m, sizeof(m), "LBA %u", lba + i); seterr(m); return OPE_READ; }
+                if (s->raw(s, lba + i, 1, cbuf + i * sz)) { char m[220]; snprintf(m, sizeof(m), "LBA %u  %s", lba + i, bd_diag); seterr(m); return OPE_READ; }
             }
         }
         int err = sw_write(w, cbuf, k * sz);
