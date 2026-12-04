@@ -210,6 +210,7 @@ static int img_open(src_t *s, const char *path)
 /* ---- the Blu-ray drive */
 static int bd_fd = -1;
 static int bd_method = -1;   /* sector read method that works on the current disc */
+#define FM_DISC_BUILD "d3"
 static int atapi_proto = ATAPI_DMA_PROTO;
 
 static int bd_open(void)
@@ -294,9 +295,12 @@ static int bd_read2048(src_t *s, uint32_t lba, uint32_t n, uint8_t *out)
         o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " m%d=%X", m, (unsigned)code);
     }
     /* still nothing: authenticate the drive, then reset + authenticate + reopen, retrying after each */
+    /* the unlock steps run once per session; their results are kept and shown with every later failure */
     static int unlock_tried;
-    if (unlock_tried) return -1;
+    static char unlock_diag[120];
+    if (unlock_tried) { snprintf(bd_diag + o, sizeof(bd_diag) - o, "%s", unlock_diag); return -1; }
     unlock_tried = 1;
+    int o0 = o;
     int a = bd_auth();
     o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " | auth=%X", (unsigned)a);
     for (int m = 0; m < 4; m++) {
@@ -308,11 +312,11 @@ static int bd_read2048(src_t *s, uint32_t lba, uint32_t n, uint8_t *out)
     for (int w = 0; w < 30; w++) { usleep(200000); if (!bd_open()) break; }   /* the drive needs a moment */
     a = bd_auth();
     o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " | reset=%X auth=%X", (unsigned)r, (unsigned)a);
-    if (bd_fd < 0) return -1;
-    for (int m = 0; m < 4; m++) {
+    if (bd_fd >= 0) for (int m = 0; m < 4; m++) {
         if (!bd_try(m, lba, n, out, &code)) { bd_method = m; return 0; }
         o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " %X", (unsigned)code);
     }
+    snprintf(unlock_diag, sizeof(unlock_diag), "%s", bd_diag + o0);
     return -1;
 }
 
@@ -748,7 +752,7 @@ static int dump_sectors(src_t *s, sw_t *w, uint32_t from, uint32_t to, int sz)
         if (s->raw(s, lba, k, cbuf)) {
             /* retry sector by sector */
             for (uint32_t i = 0; i < k; i++) {
-                if (s->raw(s, lba + i, 1, cbuf + i * sz)) { char m[360]; snprintf(m, sizeof(m), "LBA %u  %s", lba + i, bd_diag); seterr(m); return OPE_READ; }
+                if (s->raw(s, lba + i, 1, cbuf + i * sz)) { char m[360]; snprintf(m, sizeof(m), "[" FM_DISC_BUILD "] LBA %u  %s", lba + i, bd_diag); seterr(m); return OPE_READ; }
             }
         }
         int err = sw_write(w, cbuf, k * sz);
