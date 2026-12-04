@@ -247,6 +247,15 @@ static int bd_auth(void)
     lv2syscall2(864, 0x5007, (uint64_t)&func);
     return_to_user_prog(int);
 }
+/* What multiMAN / webMAN do for PS2 discs: let lv2 mount the BD drive as ISO9660 at /dev_ps2disc
+   (syscall 837 = sys_fs_mount, 838 = sys_fs_umount). */
+static int ps2disc_mount(void)
+{
+    { lv2syscall3(838, (uint64_t)"/dev_ps2disc", 0, 1); }
+    lv2syscall8(837, (uint64_t)"CELL_FS_IOS:BDVD_DRIVE", (uint64_t)"CELL_FS_ISO9660", (uint64_t)"/dev_ps2disc", 0, 1, 0, 0, 0);
+    return_to_user_prog(int);
+}
+
 static int bd_reset(void)
 {
     lv2syscall2(864, 0x5004, 0x29);
@@ -317,6 +326,12 @@ static int bd_read2048(src_t *s, uint32_t lba, uint32_t n, uint8_t *out)
     if (unlock_tried) { snprintf(bd_diag + o, sizeof(bd_diag) - o, "%s", unlock_diag); return -1; }
     unlock_tried = 1;
     int o0 = o;
+    int mr = ps2disc_mount();
+    o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " | mnt=%X cnf=%d", (unsigned)mr, vfs_exists("/dev_ps2disc/SYSTEM.CNF"));
+    for (int m = 0; m < 4; m++) {
+        if (!bd_try(m, lba, n, out, &code)) { bd_method = m; return 0; }
+        o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " %X", (unsigned)code);
+    }
     int a = bd_auth();
     o += snprintf(bd_diag + o, sizeof(bd_diag) - o, " | auth=%X", (unsigned)a);
     for (unsigned i = 0; i < sizeof(methods)/sizeof(methods[0]); i++) {
@@ -682,6 +697,18 @@ static int probe(disc_info_t *d)
                 norm_id(raw, d->id, sizeof(d->id));
             }
         } else if (find_root_file(&dsrc, "PSX.EXE", &e) == 0) d->type = DISC_PS1;
+    }
+    if (d->type == DISC_DATA && !d->is_cd) {
+        /* raw reads refused (PS2 DVD on a console without PS2 hardware): read SYSTEM.CNF through /dev_ps2disc */
+        ps2disc_mount();
+        vfs_file_t *f = NULL;
+        for (int w = 0; w < 10 && !(f = vfs_open_read("/dev_ps2disc/SYSTEM.CNF")) && !(f = vfs_open_read("/dev_ps2disc/system.cnf")); w++) usleep(200000);
+        if (f) {
+            char cnf[1025]; memset(cnf, 0, sizeof(cnf));
+            vfs_read(f, cnf, 1024); vfs_close(f);
+            char raw[64] = "";
+            if (strstr(cnf, "BOOT2")) { d->type = DISC_PS2; boot_id(cnf, "BOOT2", raw, sizeof(raw)); norm_id(raw, d->id, sizeof(d->id)); }
+        }
     }
     free(dsrc.tmp); dsrc.tmp = NULL;
     snprintf(d->title, sizeof(d->title), "%s", d->id[0] ? d->id : "DISC");
