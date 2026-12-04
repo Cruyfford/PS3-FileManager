@@ -168,7 +168,8 @@ int rp_register_buf(const uint8_t *buf, size_t len, const char *nick, const uint
     for (int i = 1; i <= 8 && !n; i++) if (get_slot(x, i, &s) && !slot_used(&s)) n = i;
     if (!n) FAIL("all 8 Remote Play slots are in use");
     get_slot(x, n, &s);
-    if (s.mac->len != 6 || s.id->len != 16 || s.key->len != 16)
+    /* an unused slot on a real console has empty (0-byte) fields; a used one has 6 / 16 / 16 */
+    if ((s.mac->len && s.mac->len != 6) || (s.id->len && s.id->len != 16) || (s.key->len && s.key->len != 16))
         FAIL("psp%02d sizes: nick %u/t%u  mac %u/t%u  id %u/t%u  keyType %u/t%u  key %u/t%u - nothing changed", n,
              s.nick->len, s.nick->typ, s.mac->len, s.mac->typ, s.id->len, s.id->typ, s.ktype->len, s.ktype->typ, s.key->len, s.key->typ);
 
@@ -187,6 +188,7 @@ int rp_register_buf(const uint8_t *buf, size_t len, const char *nick, const uint
 
     s.nick->d = nk; s.nick->len = (uint16_t)total;
     s.mac->d = mac; s.id->d = id; s.key->d = key;
+    s.mac->len = 6; s.id->len = 16; s.key->len = 16;
     uint8_t *o = xr_dump(x, err, errn);
     if (!o) { xr_free(x); return -1; }
 
