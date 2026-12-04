@@ -237,7 +237,17 @@ static int bd_read2048(src_t *s, uint32_t lba, uint32_t n, uint8_t *out)
     (void)s;
     uint32_t r = 0;
     for (int t = 0; t < 3; t++) if (sys_storage_read(bd_fd, lba, n, out, &r) == 0 && r == n) return 0;
-    return -1;
+    /* some discs (DVD-ROM, PS2 DVD) refuse the storage read: ask the drive directly with READ(12) */
+    for (uint32_t done = 0; done < n; ) {
+        uint32_t c = n - done > 16 ? 16 : n - done;
+        uint32_t l = lba + done;
+        uint8_t pkt[12] = { 0xA8, 0, l >> 24, l >> 16, l >> 8, l, c >> 24, c >> 16, c >> 8, c, 0, 0 };
+        int ok = 0;
+        for (int t = 0; t < 3 && !ok; t++) ok = atapi_in(pkt, out + (size_t)done * 2048, c * 2048) == 0;
+        if (!ok) return -1;
+        done += c;
+    }
+    return 0;
 }
 
 static int cd_audio_flag;   /* current track is CD-DA */
