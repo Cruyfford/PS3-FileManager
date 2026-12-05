@@ -212,7 +212,7 @@ static int img_open(src_t *s, const char *path)
 /* ---- the Blu-ray drive */
 static int bd_fd = -1;
 static int bd_method = -1;   /* sector read method that works on the current disc */
-#define FM_DISC_BUILD "d6"
+#define FM_DISC_BUILD "d7"
 /* DVD read staging buffer: aligned for direct storage transfers. */
 static uint8_t *bd_bounce;
 static int atapi_proto = ATAPI_DMA_PROTO;
@@ -701,10 +701,9 @@ static int probe(disc_info_t *d)
         } else if (find_root_file(&dsrc, "PSX.EXE", &e) == 0) d->type = DISC_PS1;
     }
     if (d->type == DISC_DATA && !d->is_cd) {
-        /* raw reads refused (PS2 DVD on a console without PS2 hardware): read SYSTEM.CNF through /dev_ps2disc */
-        ps2disc_mount();
-        vfs_file_t *f = NULL;
-        for (int w = 0; w < 10 && !(f = vfs_open_read("/dev_ps2disc/SYSTEM.CNF")) && !(f = vfs_open_read("/dev_ps2disc/system.cnf")); w++) usleep(200000);
+        /* raw reads refused (PS2 DVD): the system already mounts the disc at /dev_bdvd - read it there */
+        vfs_file_t *f = vfs_open_read("/dev_bdvd/SYSTEM.CNF");
+        if (!f) f = vfs_open_read("/dev_bdvd/system.cnf");
         if (f) {
             char cnf[1025]; memset(cnf, 0, sizeof(cnf));
             vfs_read(f, cnf, 1024); vfs_close(f);
@@ -881,9 +880,8 @@ static int dump_dvd(const disc_info_t *d, const char *dst, char *out, int on, vo
        build the ISO from the files lv2 exposes at /dev_ps2disc, like multiMAN does */
     int raw_ok = bd_read2048(&dsrc, 16, 1, cbuf) == 0;
     if (!raw_ok) {
-        ps2disc_mount();
-        int have = 0;
-        for (int t = 0; t < 10 && !(have = vfs_exists("/dev_ps2disc/SYSTEM.CNF") || vfs_exists("/dev_ps2disc/system.cnf")); t++) usleep(200000);
+        /* the disc is already mounted at /dev_bdvd by the system; build the ISO from those files */
+        int have = vfs_exists("/dev_bdvd/SYSTEM.CNF") || vfs_exists("/dev_bdvd/system.cnf") || vfs_exists("/dev_bdvd/DATA") || vfs_exists("/dev_bdvd/PS3_GAME");
         if (!have) {
             /* HEN blocks both raw reads and the ISO9660 mount of PS2 discs; only Cobra's
                internal PS2 mount (as in multiMAN) can read them. Say so plainly. */
@@ -895,10 +893,10 @@ static int dump_dvd(const disc_info_t *d, const char *dst, char *out, int on, vo
         if (err) return err;
         char e[200] = "";
         g_sw = &w;
-        int r = isogen_build("/dev_ps2disc", d->id[0] ? d->id : "PS2DISC", isogen_wr, NULL, g_cancel, isogen_prog, (uint64_t *)total, e, sizeof(e));
+        int r = isogen_build("/dev_bdvd", d->id[0] ? d->id : "PS2DISC", isogen_wr, NULL, g_cancel, isogen_prog, (uint64_t *)total, e, sizeof(e));
         g_sw = NULL;
         err = r ? OPE_READ : 0;
-        if (r && !CANCELLED) { char m[260]; snprintf(m, sizeof(m), "[" FM_DISC_BUILD "] ISO from /dev_ps2disc: %s", e); seterr(m); }
+        if (r && !CANCELLED) { char m[260]; snprintf(m, sizeof(m), "[" FM_DISC_BUILD "] ISO from /dev_bdvd: %s", e); seterr(m); }
         sw_close(&w, err || CANCELLED);
         return err;
     }
