@@ -212,7 +212,7 @@ static int img_open(src_t *s, const char *path)
 /* ---- the Blu-ray drive */
 static int bd_fd = -1;
 static int bd_method = -1;   /* sector read method that works on the current disc */
-#define FM_DISC_BUILD "d6"
+#define FM_DISC_BUILD "d7"
 /* DVD read staging buffer: aligned for direct storage transfers. */
 static uint8_t *bd_bounce;
 static int atapi_proto = ATAPI_DMA_PROTO;
@@ -657,6 +657,29 @@ static uint64_t tree_size(const char *path, int depth)
     return t;
 }
 
+/* Inspect only files already readable through the normal filesystem.
+ * A mount name by itself does not prove it refers to the current PS2 disc. */
+static int ps2_visible_id(const char *root, char *id, size_t id_size)
+{
+    static const char *names[] = { "SYSTEM.CNF", "system.cnf" };
+    char path[128], cnf[2049], raw[64] = "";
+    id[0] = 0;
+    for (unsigned i = 0; i < sizeof(names)/sizeof(names[0]); i++) {
+        snprintf(path, sizeof(path), "%s/%s", root, names[i]);
+        vfs_file_t *f = vfs_open_read(path);
+        if (!f) continue;
+        int64_t n = vfs_read(f, cnf, sizeof(cnf) - 1);
+        vfs_close(f);
+        if (n <= 0 || n >= (int64_t)sizeof(cnf)) continue;
+        cnf[n] = 0;
+        if (!strstr(cnf, "BOOT2")) continue;
+        boot_id(cnf, "BOOT2", raw, sizeof(raw));
+        norm_id(raw, id, id_size);
+        if (id[0]) return 1;
+    }
+    return 0;
+}
+
 static int probe(disc_info_t *d)
 {
     memset(d, 0, sizeof(*d));
@@ -688,7 +711,11 @@ static int probe(disc_info_t *d)
     if (!d->sectors) { bd_close(); return -1; }
     d->bytes = d->sectors * (d->is_cd ? 2352ULL : 2048ULL);
     d->type = DISC_DATA;
-    if (setup_disc_src(d->is_cd) == 0) {
+    /* A readable physical DVD filesystem can identify the disc even if the
+       sector reader is unavailable. Avoid unnecessary raw probes in that case. */
+    if (!d->is_cd && ps2_visible_id("/dev_bdvd", d->id, sizeof(d->id))) {
+        d->type = DISC_PS2;
+    } else if (setup_disc_src(d->is_cd) == 0) {
         ient_t e;
         if (find_root_file(&dsrc, "SYSTEM.CNF", &e) == 0) {
             char cnf[2049]; memset(cnf, 0, sizeof(cnf));
@@ -855,8 +882,13 @@ static int dump_cd(const disc_info_t *d, const char *dst, char *out, int on, vol
     return 0;
 }
 
-static sw_t *g_sw;
-static int isogen_wr(void *ctx, const uint8_t *b, uint32_t n) { (void)ctx; return sw_write(g_sw, b, n); }
+typedef struct { sw_t *writer; int error; } iso_writer_t;
+static int isogen_wr(void *ctx, const uint8_t *b, uint32_t n)
+{
+    iso_writer_t *w = ctx;
+    w->error = sw_write(w->writer, b, n);
+    return w->error;
+}
 static void isogen_prog(uint64_t add) { if (g_cb) g_cb(add, NULL); }
 static int dump_sectors_err(src_t *s)
 {
@@ -881,24 +913,41 @@ static int dump_dvd(const disc_info_t *d, const char *dst, char *out, int on, vo
        build the ISO from the files lv2 exposes at /dev_ps2disc, like multiMAN does */
     int raw_ok = bd_read2048(&dsrc, 16, 1, cbuf) == 0;
     if (!raw_ok) {
-        ps2disc_mount();
-        int have = 0;
-        for (int t = 0; t < 10 && !(have = vfs_exists("/dev_ps2disc/SYSTEM.CNF") || vfs_exists("/dev_ps2disc/system.cnf")); t++) usleep(200000);
-        if (!have) {
-            /* HEN blocks both raw reads and the ISO9660 mount of PS2 discs; only Cobra's
-               internal PS2 mount (as in multiMAN) can read them. Say so plainly. */
-            char m[300]; snprintf(m, sizeof(m), "%s  [" FM_DISC_BUILD " %s]", T(S_PS2_USE_MM), bd_diag);
+        /* Use a readable filesystem only. Never select an alternate virtual
+           mount just because its name exists: it might contain a different disc. */
+        char id[64] = "", alt[64] = "";
+        const char *root = NULL;
+        if (CANCELLED) return 0;
+        if (ps2_visible_id("/dev_bdvd", id, sizeof(id)) &&
+            (!d->id[0] || !strcasecmp(id, d->id))) root = "/dev_bdvd";
+        if (!root && d->type == DISC_PS2 && d->id[0] &&
+            ps2_visible_id("/dev_ps2disc", id, sizeof(id)) &&
+            !strcasecmp(id, d->id)) root = "/dev_ps2disc";
+        if (!root) {
+            int alt_visible = ps2_visible_id("/dev_ps2disc1", alt, sizeof(alt));
+            char m[360];
+            snprintf(m, sizeof(m), "[" FM_DISC_BUILD "] Disc source LBA16; alt=%s; %.180s",
+                     alt_visible ? alt : "unreadable", bd_diag);
             seterr(m);
             return OPE_READ;
         }
+        /* Reconstructed filesystem image is not a sector-identical dump.
+           Mark it explicitly and do not overwrite the normal raw image. */
+        snprintf(fn, sizeof(fn), "%s.rebuilt.iso", id);
+        join(path, sizeof(path), dst, fn);
+        snprintf(out, on, "%s", path);
+        if (g_cb) g_cb(0, fn);
         int err = sw_open(&w, path, vfs_4gb_limit(dst));
         if (err) return err;
         char e[200] = "";
-        g_sw = &w;
-        int r = isogen_build("/dev_ps2disc", d->id[0] ? d->id : "PS2DISC", isogen_wr, NULL, g_cancel, isogen_prog, (uint64_t *)total, e, sizeof(e));
-        g_sw = NULL;
-        err = r ? OPE_READ : 0;
-        if (r && !CANCELLED) { char m[260]; snprintf(m, sizeof(m), "[" FM_DISC_BUILD "] ISO from /dev_ps2disc: %s", e); seterr(m); }
+        uint64_t rebuilt_total = 0;
+        iso_writer_t writer = { &w, 0 };
+        int r = isogen_build(root, id, isogen_wr, &writer, g_cancel, isogen_prog, &rebuilt_total, e, sizeof(e));
+        *total = rebuilt_total;
+        err = r ? (writer.error ? writer.error : OPE_READ) : 0;
+        if (r && !CANCELLED && !writer.error) {
+            char m[260]; snprintf(m, sizeof(m), "[" FM_DISC_BUILD "] ISO from %s: %s", root, e); seterr(m);
+        }
         sw_close(&w, err || CANCELLED);
         return err;
     }
