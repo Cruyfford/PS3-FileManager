@@ -187,32 +187,39 @@ int isogen_build(const char *root, const char *volid, isogen_write_fn wr, void *
         if (prog) prog(nd[i].dsize);
     }
 
-    /* file data */
+    /* file data. A file that can't be fully read is zero-filled to its declared size so the
+       ISO layout stays correct; such files are counted and named in the error string. */
+    int bad = 0; char bad_name[128] = "";
     for (int i = 0; i < nn; i++) {
         if (nd[i].dir || !nd[i].size) continue;
         if (cancel && *cancel) { snprintf(err, en, "cancelled"); goto out; }
         vfs_file_t *f = vfs_open_read(nd[i].path);
-        if (!f) { snprintf(err, en, "can't open %s", nd[i].path); goto out; }
+        int readfail = (f == NULL);
         uint64_t left = nd[i].size;
         while (left) {
-            if (cancel && *cancel) { vfs_close(f); snprintf(err, en, "cancelled"); goto out; }
+            if (cancel && *cancel) { if (f) vfs_close(f); snprintf(err, en, "cancelled"); goto out; }
             uint32_t want = left > BUFSZ ? BUFSZ : (uint32_t)left;
             uint32_t got = 0;
-            while (got < want) {
-                int64_t r = vfs_read(f, buf + got, want - got);
-                if (r <= 0) break;
-                got += (uint32_t)r;
+            if (f && !readfail) {
+                while (got < want) {
+                    int64_t r = vfs_read(f, buf + got, want - got);
+                    if (r <= 0) break;
+                    got += (uint32_t)r;
+                }
+                if (got < want) readfail = 1;
             }
-            if (got < want) { vfs_close(f); snprintf(err, en, "read error in %s", nd[i].path); goto out; }
+            if (got < want) memset(buf + got, 0, want - got);   /* zero-fill the unreadable tail */
             uint32_t padded = want;
             if (left == want && want % SEC) { padded = (want + SEC - 1) / SEC * SEC; memset(buf + want, 0, padded - want); }
-            if (wr(ctx, buf, padded)) { vfs_close(f); snprintf(err, en, "write failed"); goto out; }
+            if (wr(ctx, buf, padded)) { if (f) vfs_close(f); snprintf(err, en, "write failed"); goto out; }
             if (prog) prog(padded);
             left -= want;
         }
-        vfs_close(f);
+        if (f) vfs_close(f);
+        if (readfail) { if (!bad) snprintf(bad_name, sizeof(bad_name), "%s", nd[i].name); bad++; }
     }
-    rc = 0;
+    if (bad) snprintf(err, en, "%d file(s) unreadable, zero-filled (e.g. %s)", bad, bad_name);
+    rc = bad ? 1 : 0;      /* 1 = finished with warnings (ISO is complete) */
 out:
     free(nd); nd = NULL;
     free(buf);

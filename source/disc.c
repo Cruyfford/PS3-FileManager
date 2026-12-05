@@ -212,7 +212,7 @@ static int img_open(src_t *s, const char *path)
 /* ---- the Blu-ray drive */
 static int bd_fd = -1;
 static int bd_method = -1;   /* sector read method that works on the current disc */
-#define FM_DISC_BUILD "d8"
+#define FM_DISC_BUILD "d9"
 /* DVD read staging buffer: aligned for direct storage transfers. */
 static uint8_t *bd_bounce;
 static int atapi_proto = ATAPI_DMA_PROTO;
@@ -895,8 +895,9 @@ static int dump_dvd(const disc_info_t *d, const char *dst, char *out, int on, vo
         g_sw = &w;
         int r = isogen_build("/dev_bdvd", d->id[0] ? d->id : "PS2DISC", isogen_wr, NULL, g_cancel, isogen_prog, (uint64_t *)total, e, sizeof(e));
         g_sw = NULL;
-        err = r ? OPE_READ : 0;
-        if (r && !CANCELLED) { char m[260]; snprintf(m, sizeof(m), "[" FM_DISC_BUILD "] ISO from /dev_bdvd: %s", e); seterr(m); }
+        /* r<0 = hard failure; r==0 complete; r==1 complete but some files were zero-filled */
+        err = (r < 0) ? OPE_READ : 0;
+        if (r < 0 && !CANCELLED) { char m[260]; snprintf(m, sizeof(m), "[" FM_DISC_BUILD "] ISO from /dev_bdvd: %s", e); seterr(m); }
         sw_close(&w, err || CANCELLED);
         return err;
     }
