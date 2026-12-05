@@ -1,8 +1,8 @@
 /* =========================================================== Tools: disc copy, saves, space, search
  * (included by main.c — uses its drawing helpers and state) */
 
-enum { TS_HUB, TS_DISC, TS_SAVES, TS_SPACE, TS_SEARCH, TS_DL, TS_UPD, TS_NET, TS_RP, TS_SYS };
-#define TL_N 9
+enum { TS_HUB, TS_DISC, TS_SAVES, TS_SPACE, TS_SEARCH, TS_DL, TS_UPD, TS_NET, TS_RP, TS_SYS, TS_SYSINFO };
+#define TL_N 10
 #define TL_COLS 5
 static int tl_scr, tl_sel, ops_ret_tools;
 static float tl_anim;
@@ -44,12 +44,12 @@ static void tl_spinner(float cx, float cy)
 
 /* ---------------------------------------------------------------- hub (4 x 2 tiles) */
 static const int tl_items[TL_N][2] = { { S_T_DISC, S_T_DISC_D }, { S_T_SAVES, S_T_SAVES_D }, { S_T_SPACE, S_T_SPACE_D }, { S_T_SEARCH, S_T_SEARCH_D },
-                                       { S_T_DL, S_T_DL_D }, { S_T_UPD, S_T_UPD_D }, { S_T_NET, S_T_NET_D }, { S_T_RP, S_T_RP_D }, { S_T_SYS, S_T_SYS_D } };
+                                       { S_T_DL, S_T_DL_D }, { S_T_UPD, S_T_UPD_D }, { S_T_NET, S_T_NET_D }, { S_T_RP, S_T_RP_D }, { S_T_SYS, S_T_SYS_D }, { S_T_SI, S_T_SI_D } };
 static const uint32_t tl_cols[TL_N][2] = {
     { RGBA8(64, 120, 255, 255), RGBA8(150, 70, 255, 255) }, { RGBA8(40, 200, 150, 255), RGBA8(40, 120, 200, 255) },
     { RGBA8(255, 160, 60, 255), RGBA8(224, 70, 110, 255) }, { RGBA8(180, 90, 255, 255), RGBA8(70, 120, 255, 255) },
     { RGBA8(30, 190, 220, 255), RGBA8(60, 100, 230, 255) }, { RGBA8(240, 90, 160, 255), RGBA8(130, 60, 230, 255) },
-    { RGBA8(90, 200, 90, 255), RGBA8(30, 140, 160, 255) }, { RGBA8(70, 90, 240, 255), RGBA8(30, 200, 255, 255) }, { RGBA8(120, 130, 150, 255), RGBA8(60, 70, 90, 255) } };
+    { RGBA8(90, 200, 90, 255), RGBA8(30, 140, 160, 255) }, { RGBA8(70, 90, 240, 255), RGBA8(30, 200, 255, 255) }, { RGBA8(120, 130, 150, 255), RGBA8(60, 70, 90, 255) }, { RGBA8(60, 200, 160, 255), RGBA8(30, 150, 170, 255) } };
 
 static void draw_tools_hub(void)
 {
@@ -1002,6 +1002,57 @@ static void handle_tools_sys(void)
     }
 }
 
+
+/* ---------------------------------------------------------------- System Info (read-only) */
+static sysinfo_t si_data;
+static int si_done;
+static void si_refresh(void) { sysinfo_read(&si_data); si_done = 1; }
+
+static void si_row(float *y, const char *label, const char *val)
+{
+    L_rrect(28, *y, SCR_W - 56, 34, 10, RGBA8(255, 255, 255, 10));
+    L_text_fit(46, *y + 8, 300, label, 13, 1, C_DIM, ALIGN_LEFT);
+    L_text_fit(SCR_W - 46, *y + 7, SCR_W - 380, val, 14, 1, C_TEXT, ALIGN_RIGHT);
+    *y += 40;
+}
+
+static void draw_tools_sysinfo(void)
+{
+    tl_title(T(S_T_SI), T(S_T_SI_D));
+    if (!si_done) return;
+    float y = 78;
+    char v[96];
+
+    snprintf(v, sizeof(v), "%s", si_data.fw);
+    si_row(&y, T(S_SI_FW), v);
+
+    if (si_data.have_temp) {
+        snprintf(v, sizeof(v), "%d\xC2\xB0""C", si_data.cpu_c); si_row(&y, T(S_SI_CPU), v);
+        snprintf(v, sizeof(v), "%d\xC2\xB0""C", si_data.rsx_c); si_row(&y, T(S_SI_RSX), v);
+    } else {
+        si_row(&y, T(S_SI_CPU), "-"); si_row(&y, T(S_SI_RSX), "-");
+    }
+
+    if (si_data.have_mem) {
+        snprintf(v, sizeof(v), "%u / %u MB", si_data.mem_avail >> 20, si_data.mem_total >> 20);
+        si_row(&y, T(S_SI_MEM), v);
+    } else si_row(&y, T(S_SI_MEM), "-");
+
+    double gb = si_data.hdd_free / (1024.0 * 1024.0 * 1024.0);
+    snprintf(v, sizeof(v), "%.1f GB", gb);
+    si_row(&y, T(S_SI_HDD), v);
+
+    si_row(&y, T(S_SI_WEBMAN), T(si_data.webman ? S_SI_YES : S_SI_NO));
+
+    L_text_fit(SCR_W / 2, y + 10, SCR_W - 80, T(S_SI_NOTE), 10, 0, C_DIM, ALIGN_CENTER);
+}
+
+static void handle_tools_sysinfo(void)
+{
+    if (in_pressed & B_CANCEL) { tl_scr = TS_HUB; return; }
+    if (in_pressed & B_TRI) si_refresh();
+}
+
 /* ---------------------------------------------------------------- dispatch */
 static void tools_open(void) { tl_scr = TS_HUB; tl_anim = 0; tl_scan_dests(); ui = UI_TOOLS; }
 
@@ -1019,6 +1070,7 @@ static void draw_tools(void)
         case TS_NET: draw_tools_net(); break;
         case TS_RP: draw_tools_rp(); break;
         case TS_SYS: draw_tools_sys(); break;
+        case TS_SYSINFO: draw_tools_sysinfo(); break;
     }
 }
 
@@ -1035,6 +1087,7 @@ static void draw_tools_hints(void)
         case TS_UPD: if (up_view) { h[n++] = (hint_t){ ok_icon, S_DOWNLOAD }; } else { h[n++] = (hint_t){ ok_icon, S_UPD_CHECK }; h[n++] = (hint_t){ BTN_SQUARE, S_UPD_BYID }; } break;
         case TS_NET: h[n++] = (hint_t){ ok_icon, S_OPEN }; h[n++] = (hint_t){ BTN_SQUARE, S_NET_ADD }; h[n++] = (hint_t){ BTN_TRIANGLE, S_DELETE_ACT }; break;
         case TS_SYS: h[n++] = (hint_t){ ok_icon, S_SY_RUN }; break;
+        case TS_SYSINFO: h[n++] = (hint_t){ BTN_TRIANGLE, S_SI_REFRESH }; break;
         case TS_RP: if (rp_confirm) h[n++] = (hint_t){ ok_icon, S_RP_CONFIRM }; else if (!rp_have) h[n++] = (hint_t){ ok_icon, S_RP_REGISTER }; else h[n++] = (hint_t){ BTN_SQUARE, S_RP_NEW }; if (rp_pending) h[n++] = (hint_t){ BTN_TRIANGLE, S_RP_RESTART }; h[n++] = (hint_t){ BTN_SELECT, S_RP_DUMP }; break;
     }
     h[n++] = (hint_t){ cancel_icon, S_BACK };
@@ -1061,7 +1114,8 @@ static void handle_tools(void)
             else if (tl_sel == 5) { tl_scr = TS_UPD; up_scan(); }
             else if (tl_sel == 6) { tl_scr = TS_NET; nt_sel = 0; }
             else if (tl_sel == 7) { tl_scr = TS_RP; rp_refresh(); }
-            else { tl_scr = TS_SYS; sy_sel = 0; sy_refresh(); }
+            else if (tl_sel == 8) { tl_scr = TS_SYS; sy_sel = 0; sy_refresh(); }
+            else { tl_scr = TS_SYSINFO; si_refresh(); }
         }
         break;
     }
@@ -1074,6 +1128,7 @@ static void handle_tools(void)
     case TS_NET: handle_tools_net(); break;
     case TS_RP: handle_tools_rp(); break;
     case TS_SYS: handle_tools_sys(); break;
+    case TS_SYSINFO: handle_tools_sysinfo(); break;
     }
 }
 

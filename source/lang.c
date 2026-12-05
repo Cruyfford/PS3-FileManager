@@ -425,6 +425,18 @@ static const char *en[S_COUNT] = {
     [S_SY_LOCKED] = "Locked",
     [S_SY_UNLOCKED] = "Unlocked",
     [S_SY_BADPIN] = "Wrong PIN",
+    [S_T_SI] = "System Info",
+    [S_T_SI_D] = "Firmware, temps, memory, storage - read only",
+    [S_SI_REFRESH] = "Refresh",
+    [S_SI_FW] = "Firmware version",
+    [S_SI_CPU] = "CPU temperature",
+    [S_SI_RSX] = "RSX temperature",
+    [S_SI_MEM] = "Free / total memory",
+    [S_SI_HDD] = "Internal HDD free",
+    [S_SI_WEBMAN] = "webMAN running",
+    [S_SI_YES] = "Yes",
+    [S_SI_NO] = "No",
+    [S_SI_NOTE] = "Read-only. No IDPS/PSID, keys, or kernel memory are read.",
 };
 
 static const char *ar[S_COUNT] = {
@@ -850,6 +862,18 @@ static const char *ar[S_COUNT] = {
     [S_SY_LOCKED] = "تم القفل",
     [S_SY_UNLOCKED] = "تم فتح القفل",
     [S_SY_BADPIN] = "رمز خاطئ",
+    [S_T_SI] = "معلومات النظام",
+    [S_T_SI_D] = "الإصدار، الحرارة، الذاكرة، التخزين - قراءة فقط",
+    [S_SI_REFRESH] = "تحديث",
+    [S_SI_FW] = "إصدار النظام",
+    [S_SI_CPU] = "حرارة المعالج",
+    [S_SI_RSX] = "حرارة كرت الشاشة",
+    [S_SI_MEM] = "الذاكرة المتاحة / الكلية",
+    [S_SI_HDD] = "المساحة الحرة في القرص",
+    [S_SI_WEBMAN] = "webMAN يعمل",
+    [S_SI_YES] = "نعم",
+    [S_SI_NO] = "لا",
+    [S_SI_NOTE] = "قراءة فقط. لا تُقرأ معرّفات الجهاز أو المفاتيح أو ذاكرة النواة.",
 };
 
 const char *T(int id)

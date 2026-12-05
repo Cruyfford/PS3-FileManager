@@ -46,6 +46,7 @@
 #include "dlmgr.h"
 #include "updates.h"
 #include "rpreg.h"
+#include "sysinfo.h"
 #define SMB_FILE APP_DIR "/smb_shares.txt"
 #define SUBKEY_FILE APP_DIR "/subdl_key.txt"
 #define SYS_WEBMAN 100
