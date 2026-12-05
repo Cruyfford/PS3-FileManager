@@ -437,6 +437,7 @@ static const char *en[S_COUNT] = {
     [S_SI_YES] = "Yes",
     [S_SI_NO] = "No",
     [S_SI_NOTE] = "Read-only. No IDPS/PSID, keys, or kernel memory are read.",
+    [S_PS2_USE_MM] = "PS3 firmware won't let this app read PS2 discs. Use multiMAN > Create ISO for PS2.",
 };
 
 static const char *ar[S_COUNT] = {
@@ -874,6 +875,7 @@ static const char *ar[S_COUNT] = {
     [S_SI_YES] = "نعم",
     [S_SI_NO] = "لا",
     [S_SI_NOTE] = "قراءة فقط. لا تُقرأ معرّفات الجهاز أو المفاتيح أو ذاكرة النواة.",
+    [S_PS2_USE_MM] = "نظام الجهاز لا يسمح لهذا البرنامج بقراءة أقراص PS2. استخدم multiMAN ثم Create ISO للـ PS2.",
 };
 
 const char *T(int id)

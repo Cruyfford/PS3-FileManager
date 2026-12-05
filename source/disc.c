@@ -9,6 +9,7 @@
 #include "pkgtool.h"
 #include "storage.h"
 #include "isogen.h"
+#include "lang.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -883,7 +884,13 @@ static int dump_dvd(const disc_info_t *d, const char *dst, char *out, int on, vo
         ps2disc_mount();
         int have = 0;
         for (int t = 0; t < 10 && !(have = vfs_exists("/dev_ps2disc/SYSTEM.CNF") || vfs_exists("/dev_ps2disc/system.cnf")); t++) usleep(200000);
-        if (!have) return dump_sectors_err(&dsrc);
+        if (!have) {
+            /* HEN blocks both raw reads and the ISO9660 mount of PS2 discs; only Cobra's
+               internal PS2 mount (as in multiMAN) can read them. Say so plainly. */
+            char m[300]; snprintf(m, sizeof(m), "%s  [" FM_DISC_BUILD " %s]", T(S_PS2_USE_MM), bd_diag);
+            seterr(m);
+            return OPE_READ;
+        }
         int err = sw_open(&w, path, vfs_4gb_limit(dst));
         if (err) return err;
         char e[200] = "";
