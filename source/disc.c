@@ -212,7 +212,7 @@ static int img_open(src_t *s, const char *path)
 /* ---- the Blu-ray drive */
 static int bd_fd = -1;
 static int bd_method = -1;   /* sector read method that works on the current disc */
-#define FM_DISC_BUILD "d7"
+#define FM_DISC_BUILD "d8"
 /* DVD read staging buffer: aligned for direct storage transfers. */
 static uint8_t *bd_bounce;
 static int atapi_proto = ATAPI_DMA_PROTO;

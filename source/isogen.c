@@ -7,6 +7,7 @@
 #include <string.h>
 #include <strings.h>
 #include <ctype.h>
+#include <malloc.h>
 
 #define SEC 2048
 #define MAXN 8192
@@ -104,7 +105,7 @@ int isogen_build(const char *root, const char *volid, isogen_write_fn wr, void *
                  volatile int *cancel, void (*prog)(uint64_t), uint64_t *total, char *err, int en)
 {
     nd = calloc(MAXN, sizeof(node_t));
-    uint8_t *buf = malloc(BUFSZ);
+    uint8_t *buf = memalign(128, BUFSZ);   /* /dev_bdvd reads need an aligned buffer */
     int rc = -1;
     if (!nd || !buf) { snprintf(err, en, "out of memory"); goto out; }
     if (scan(root, err, en)) goto out;
@@ -196,8 +197,13 @@ int isogen_build(const char *root, const char *volid, isogen_write_fn wr, void *
         while (left) {
             if (cancel && *cancel) { vfs_close(f); snprintf(err, en, "cancelled"); goto out; }
             uint32_t want = left > BUFSZ ? BUFSZ : (uint32_t)left;
-            int64_t r = vfs_read(f, buf, want);
-            if (r != want) { vfs_close(f); snprintf(err, en, "read error in %s", nd[i].path); goto out; }
+            uint32_t got = 0;
+            while (got < want) {
+                int64_t r = vfs_read(f, buf + got, want - got);
+                if (r <= 0) break;
+                got += (uint32_t)r;
+            }
+            if (got < want) { vfs_close(f); snprintf(err, en, "read error in %s", nd[i].path); goto out; }
             uint32_t padded = want;
             if (left == want && want % SEC) { padded = (want + SEC - 1) / SEC * SEC; memset(buf + want, 0, padded - want); }
             if (wr(ctx, buf, padded)) { vfs_close(f); snprintf(err, en, "write failed"); goto out; }
