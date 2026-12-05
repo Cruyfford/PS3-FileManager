@@ -10,6 +10,7 @@
 #include "storage.h"
 #include "isogen.h"
 #include "lang.h"
+#include "gamedb.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,6 +50,17 @@ static void clean_name(char *s)
     while (l && (s[l - 1] == ' ' || s[l - 1] == '.')) s[--l] = 0;
     char *b = s; while (*b == ' ') b++;
     if (b != s) memmove(s, b, strlen(b) + 1);
+}
+
+/* ISO base name: real title from GameDB when available, else the serial. "Title [ID]". */
+static void disc_iso_base(const disc_info_t *d, char *base, int n)
+{
+    char title[128]; title[0] = 0;
+    if (d->title[0] && strcmp(d->title, d->id)) snprintf(title, sizeof(title), "%s", d->title);
+    else if ((d->type == DISC_PS2 || d->type == DISC_PS3) && d->id[0]) gamedb_title(d->type, d->id, title, sizeof(title));
+    if (title[0] && d->id[0]) snprintf(base, n, "%s [%s]", title, d->id);
+    else snprintf(base, n, "%s", d->id[0] ? d->id : "DISC");
+    clean_name(base);
 }
 
 /* ================================================== split writer (FAT32) */
@@ -212,7 +224,7 @@ static int img_open(src_t *s, const char *path)
 /* ---- the Blu-ray drive */
 static int bd_fd = -1;
 static int bd_method = -1;   /* sector read method that works on the current disc */
-#define FM_DISC_BUILD "d9"
+#define FM_DISC_BUILD "d10"
 /* DVD read staging buffer: aligned for direct storage transfers. */
 static uint8_t *bd_bounce;
 static int atapi_proto = ATAPI_DMA_PROTO;
@@ -814,8 +826,7 @@ static void lba_msf(uint32_t lba, char *o, int n) { snprintf(o, n, "%02u:%02u:%0
 static int dump_cd(const disc_info_t *d, const char *dst, char *out, int on, volatile uint64_t *total)
 {
     char base[200], path[1024], fn[256];
-    snprintf(base, sizeof(base), "%s", d->id[0] ? d->id : "DISC");
-    clean_name(base);
+    disc_iso_base(d, base, sizeof(base));
     snprintf(fn, sizeof(fn), "%s.bin", base);
     join(path, sizeof(path), dst, fn);
     snprintf(out, on, "%s", path);
@@ -867,8 +878,7 @@ static int dump_sectors_err(src_t *s)
 static int dump_dvd(const disc_info_t *d, const char *dst, char *out, int on, volatile uint64_t *total)
 {
     char base[200], path[1024], fn[256];
-    snprintf(base, sizeof(base), "%s", d->id[0] ? d->id : "DISC");
-    clean_name(base);
+    disc_iso_base(d, base, sizeof(base));
     snprintf(fn, sizeof(fn), "%s.iso", base);
     join(path, sizeof(path), dst, fn);
     snprintf(out, on, "%s", path);
